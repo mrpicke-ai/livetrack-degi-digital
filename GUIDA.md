@@ -44,7 +44,7 @@ Software Windows per la riproduzione di basi multitraccia dal vivo: **9 tracce i
 
 - Il brano selezionato si **arma** automaticamente (banner "ARMATO — premi SPAZIO").
 - **SPAZIO** avvia il brano; a fine brano lo stop è automatico e il **successivo viene caricato e armato** da solo.
-- Con *Impostazioni → Auto-start successivo* il brano seguente parte **da solo, gapless** (senza interruzione tra i brani).
+- Con *Impostazioni → Funzioni → Avvio automatico del brano successivo* il brano seguente parte **da solo, gapless** (senza interruzione tra i brani).
 - **STOP** protetto: richiede doppia pressione entro 2 secondi.
 - **PERFORMANCE** → fullscreen con pulsanti grandi: SPAZIO play/pausa, frecce navigazione, ESC per uscire.
 
@@ -57,6 +57,18 @@ Software Windows per la riproduzione di basi multitraccia dal vivo: **9 tracce i
 - **+** → titolo, artista, BPM, note e un file per traccia (WAV/AIFF/FLAC/MP3).
 - La traccia **Click** può essere **generata dal BPM** (100 misure, accento sul primo battito).
 - Durate e frequenze diverse tra i file vengono convertite automaticamente: le tracce restano sempre sincronizzate dal primo campione.
+
+## Prompter testi
+
+- Tasto **TESTI** (o *MENU → Testi*) apre una finestra separata con il testo del brano corrente: trascinala sul **secondo monitor** e premi **SCHERMO INTERO** (tasto `F`). **MONITOR >** la sposta sul monitor successivo; posizione e aspetto vengono ricordati sul PC (`prompter.json` nella cartella dati).
+- **MODIFICA** (tasto `E`) apre l'editor: il testo è salvato con il brano nella scaletta.
+- Sintassi facoltativa: `[Ritornello]` = sezione, `# nota` = nota di regia, `[01:23] verso` = verso sincronizzato.
+- Sincronizzazione: avvia il brano e premi **INSERISCI TEMPO** (`F2`) all'inizio di ogni verso. Senza tempi il testo scorre in proporzione alla durata del brano.
+- Aspetto modificabile: dimensione, colori, specchio (vetro teleprompter), maiuscolo, allineamento, scorrimento automatico/manuale, intestazione. Frecce Su/Giù spostano il testo a mano.
+
+## Funzioni attivabili
+
+*Impostazioni → Funzioni*: ogni funzione opzionale (prompter, pedaliera MIDI, comandi MIDI in ingresso, auto-start successivo, doppio STOP in live, loop A/B, timeline, PERFORMANCE, TEST AUDIO, suggerimenti tasti) si accende o spegne al volo e viene salvata con il progetto.
 
 ## Affidabilità live
 

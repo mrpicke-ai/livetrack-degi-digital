@@ -146,7 +146,7 @@ public:
             working.amperoSwitches[(size_t) i].on = false;
             pedals[(size_t) i]->setToggleState (false, juce::dontSendNotification);
         }
-        if (sendMidi)
+        if (sendMidi && active)
         {
             sendCurrentState();
             applyEventsUpTo (0.0);
@@ -154,6 +154,24 @@ public:
     }
 
     void setMidiChannel (int ch) { channel = juce::jlimit (1, 16, ch); }
+
+    // Funzione "Pedaliera MIDI" spenta: nessun messaggio verso la pedaliera
+    // (ne' al cambio brano ne' dagli eventi a tempo). Riaccesa: riallinea
+    // subito la pedaliera allo stato del brano corrente.
+    void setActive (bool shouldBeActive)
+    {
+        if (active == shouldBeActive) return;
+        active = shouldBeActive;
+        pendingCcTicks = 0;
+        if (active && hasSong)
+        {
+            sendCurrentState();
+            firedEvents.assign (working.pedalEvents.size(), false);
+            applyEventsUpTo (currentPosSec());
+            lastPosSec = currentPosSec();
+        }
+    }
+    bool isActive() const { return active; }
 
     void paint (juce::Graphics& g) override
     {
@@ -466,6 +484,7 @@ private:
 
     void timerCallback() override
     {
+        if (! active) return;
         // Invio CC differito: dopo un PC i dispositivi impiegano qualche 10 ms
         // a caricare il preset; i CC inviati subito verrebbero persi.
         if (pendingCcTicks > 0 && --pendingCcTicks == 0)
@@ -666,6 +685,7 @@ private:
     Engine& engine;
     Song working;                 // copia: contiene amperoPreset, amperoSwitches, pedalEvents
     int channel = 1;
+    bool active = true;
     bool hasSong = false;
     int pendingCcTicks = 0;       // countdown tick (30 Hz) per l'invio CC post-PC
     bool recording = false;

@@ -93,6 +93,7 @@ juce::var Song::toVar() const
     v->setProperty ("title", title);
     v->setProperty ("artist", artist);
     v->setProperty ("notes", notes);
+    v->setProperty ("lyrics", lyrics);
     v->setProperty ("bpm", bpm);
     v->setProperty ("timeSig", juce::String (timeSigNumerator) + "/" + juce::String (timeSigDenominator));
     v->setProperty ("files", filesToVar (filePaths));
@@ -132,6 +133,7 @@ Song Song::fromVar (const juce::var& v)
     s.title = v["title"].toString();
     s.artist = v["artist"].toString();
     s.notes = v["notes"].toString();
+    s.lyrics = v["lyrics"].toString();
     s.bpm = v["bpm"];
     auto ts = v["timeSig"].toString();
     if (ts.contains ("/"))
@@ -213,6 +215,42 @@ double Setlist::totalSeconds() const
     return 0.0;
 }
 
+namespace
+{
+// Elenco unico nome-chiave -> campo: toVar/fromVar non possono divergere.
+template <typename Fn>
+void forEachFeature (FeatureFlags& f, Fn&& fn)
+{
+    fn ("prompter", f.prompter);
+    fn ("pedalboard", f.pedalboard);
+    fn ("midiControl", f.midiControl);
+    fn ("loopAB", f.loopAB);
+    fn ("testTone", f.testTone);
+    fn ("performanceMode", f.performanceMode);
+    fn ("timeline", f.timeline);
+    fn ("liveStopConfirm", f.liveStopConfirm);
+    fn ("keyHints", f.keyHints);
+}
+}
+
+juce::var FeatureFlags::toVar() const
+{
+    auto* v = new juce::DynamicObject();
+    auto copy = *this;
+    forEachFeature (copy, [v] (const char* key, bool& value) { v->setProperty (key, value); });
+    return juce::var (v);
+}
+
+FeatureFlags FeatureFlags::fromVar (const juce::var& v)
+{
+    FeatureFlags f;   // chiavi mancanti (progetti vecchi) = default acceso
+    forEachFeature (f, [&v] (const char* key, bool& value)
+    {
+        if (v[key].isBool()) value = (bool) v[key];
+    });
+    return f;
+}
+
 juce::var ProjectSettings::toVar() const
 {
     auto* v = new juce::DynamicObject();
@@ -242,6 +280,7 @@ juce::var ProjectSettings::toVar() const
     v->setProperty ("trackNames", filesToVar (trackNames));
     v->setProperty ("trackOutStart", intsToVar (trackOutStart));
     v->setProperty ("trackOutCount", intsToVar (trackOutCount));
+    v->setProperty ("features", features.toVar());
     return juce::var (v);
 }
 
@@ -271,6 +310,7 @@ ProjectSettings ProjectSettings::fromVar (const juce::var& v)
         readArray (v["trackOutStart"], s.trackOutStart, -1);
     if (v["trackOutCount"].getArray() != nullptr)
         readArray (v["trackOutCount"], s.trackOutCount, 1);
+    s.features = FeatureFlags::fromVar (v["features"]);
     return s;
 }
 

@@ -47,6 +47,11 @@ struct Song
     juce::String title = "Nuovo brano";
     juce::String artist;
     juce::String notes;
+    // Testo per il prompter (finestra Testi). Righe libere; facoltativi:
+    //   [mm:ss] o [mm:ss.cc] a inizio riga = riga sincronizzata al brano
+    //   [Strofa], [Ritornello]... (non numerico) = intestazione di sezione
+    //   # commento = nota di regia (mostrata in ambra, piccola)
+    juce::String lyrics;
     double bpm = 120.0;
     int timeSigNumerator = 4;
     int timeSigDenominator = 4;
@@ -83,6 +88,25 @@ struct Setlist
     double totalSeconds() const;
 };
 
+// Interruttori delle funzioni: ogni funzione opzionale si puo' spegnere da
+// MENU -> Impostazioni -> Funzioni (salvati con il progetto, default = tutto
+// acceso come nelle versioni precedenti).
+struct FeatureFlags
+{
+    bool prompter = true;          // finestra Testi (prompter) + tasto TESTI
+    bool pedalboard = true;        // striscia pedaliera MIDI (Ampero) + invio PC/CC
+    bool midiControl = true;       // comandi di trasporto da MIDI in ingresso
+    bool loopAB = true;            // loop A/B in modalita' PROVE
+    bool testTone = true;          // tasto TEST AUDIO
+    bool performanceMode = true;   // tasto PERFORMANCE (schermo intero palco)
+    bool timeline = true;          // timeline/waveform del brano
+    bool liveStopConfirm = true;   // in LIVE lo STOP richiede la doppia pressione
+    bool keyHints = true;          // riga suggerimenti tasti in basso
+
+    juce::var toVar() const;
+    static FeatureFlags fromVar (const juce::var&);
+};
+
 struct ProjectSettings
 {
     juce::String audioDeviceType = "ASIO";
@@ -106,6 +130,8 @@ struct ProjectSettings
     // di canali (1 = singolo, 2 = coppia, 4 = gruppo tipo 1-2-3-4).
     std::array<int, MAX_TRACKS> trackOutStart;
     std::array<int, MAX_TRACKS> trackOutCount;
+
+    FeatureFlags features;
 
     ProjectSettings()
     {

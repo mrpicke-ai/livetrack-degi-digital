@@ -11,6 +11,7 @@
 #include "SettingsWindow.h"
 #include "PerformanceMode.h"
 #include "HelpComponent.h"
+#include "PrompterWindow.h"
 
 namespace ldd
 {
@@ -310,7 +311,7 @@ private:
     LogoComponent logo;
     juce::Label appTitle, projectNameLabel, deviceLabel, xrunLabel;
     juce::TextButton menuButton { "MENU" }, modeButton { "MODALITÀ: PROVE" },
-                       performanceButton { "PERFORMANCE" };
+                       performanceButton { "PERFORMANCE" }, lyricsButton { "TESTI" };
 
     //==========================================================================
     // Scaletta verticale a sinistra + titolo brano grande
@@ -353,6 +354,7 @@ private:
 
     std::unique_ptr<SettingsWindow> settingsWindow;
     std::unique_ptr<HelpWindow> helpWindow;
+    std::unique_ptr<PrompterWindow> prompterWindow;
 
     //==========================================================================
     void timerCallback() override;
@@ -404,6 +406,12 @@ private:
     void collectSettingsFromEngine();
 
     void addClipLatchAndUpdate();
+
+    // Funzioni attivabili (Impostazioni -> Funzioni) e prompter testi
+    void applyFeatures();
+    void showPrompter (bool editLyrics);
+    void updatePrompter();
+    void saveLyrics (int songIndex, const juce::String& songTitle, const juce::String& lyrics);
 
     JUCE_DECLARE_NON_COPYABLE (MainComponent)
 };

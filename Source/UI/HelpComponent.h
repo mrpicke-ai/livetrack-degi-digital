@@ -115,6 +115,35 @@ PEDALI A TEMPO (EVENTI)
   servono solo a registrare eventi. Con REC spento, il click cambia lo stato
   base (quello inviato a inizio brano).
 
+PROMPTER TESTI (finestra TESTI)
+- Tasto TESTI in alto (o MENU -> Testi): apre una finestra separata con il
+  testo del brano corrente. Trascinala sul secondo monitor e premi
+  SCHERMO INTERO (tasto F): occupa tutto quel monitor, senza bordi. MONITOR >
+  la sposta sul monitor successivo. Posizione e aspetto vengono ricordati.
+- MODIFICA (tasto E, o MENU -> Modifica testo del brano) apre l'editor. Il
+  testo si salva con il brano nella scaletta. Sintassi (facoltativa):
+    [Ritornello]   intestazione di sezione
+    # nota         nota di regia (ambra, piccola)
+    [01:23] verso  verso sincronizzato: arriva alla riga di lettura a 1:23
+- Sincronizzare: avvia il brano, metti il cursore sul primo verso e premi
+  INSERISCI TEMPO (F2) all'inizio di ogni verso: il tempo viene scritto e il
+  cursore passa al verso dopo. Senza tempi il testo scorre in proporzione
+  alla durata del brano.
+- In lettura: Su/Giu' e PagSu/PagGiu' spostano il testo a mano, Home lo
+  riallinea, Maiusc+Su/Giu' sposta la riga di lettura, +/- dimensione,
+  M specchio (vetro teleprompter), SPAZIO e frecce comandano il trasporto.
+- Barra: A-/A+, COLORI (fosforo, bianco, giallo, chiaro), SPECCHIO,
+  MAIUSCOLO, CENTRATO/A SINISTRA, CARATTERE CLASSICO/RETRO, SCORRE AUTO/A
+  MANO, TITOLO SI/NO.
+  A schermo intero la barra compare avvicinando il mouse al bordo alto.
+
+FUNZIONI ATTIVABILI
+- MENU -> Impostazioni -> scheda Funzioni: accendi o spegni prompter,
+  pedaliera MIDI, comandi MIDI in ingresso, avvio automatico del brano
+  successivo, doppio STOP in live, loop A/B, timeline, PERFORMANCE, TEST
+  AUDIO e suggerimenti tasti. Valgono subito e si salvano con il progetto.
+  Una funzione spenta sparisce dall'interfaccia e non invia nulla.
+
 AFFIDABILITA'
 - Click e cue non finiscono mai sulle uscite della base: routing separato.
 - Se la scheda audio si scollega, la riproduzione si interrompe in sicurezza
@@ -123,6 +152,7 @@ AFFIDABILITA'
 
 TASTI
 SPAZIO play/pausa | Frecce brano prec/succ | ESC esci da fullscreen
+Finestra TESTI: E modifica | F schermo intero | F2 inserisci tempo
 )";
 }
 

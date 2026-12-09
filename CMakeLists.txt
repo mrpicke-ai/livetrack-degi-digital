@@ -57,6 +57,8 @@ target_sources(LivetrackDegiDigital PRIVATE
     Source/UI/SettingsWindow.h
     Source/UI/PerformanceMode.cpp
     Source/UI/PerformanceMode.h
+    Source/UI/PrompterWindow.cpp
+    Source/UI/PrompterWindow.h
     Source/UI/HelpComponent.cpp
     Source/UI/HelpComponent.h
     Source/UI/MainComponent.cpp
