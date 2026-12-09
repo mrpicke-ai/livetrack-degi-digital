@@ -952,7 +952,9 @@ void MainComponent::precacheNextSong()
 
 void MainComponent::handleSongEnded()
 {
-    if (engine.isLiveMode())
+    // Default: il brano successivo viene solo caricato e ARMATO, la partenza
+    // e' sempre manuale. L'avvio automatico resta un'opzione (OFF) del live.
+    if (project.settings.armNextAtEnd || (engine.isLiveMode() && engine.getAutoStartNext()))
     {
         auto& songs = currentSetlist().songs;
         int nextIndex = currentSongIndex + 1;
@@ -962,7 +964,7 @@ void MainComponent::handleSongEnded()
             armed = false;
             auto& next = songs[(size_t) nextIndex];
             engine.applySongMixer (next);
-            bool gapless = engine.getAutoStartNext();
+            bool gapless = engine.isLiveMode() && engine.getAutoStartNext();
             bool committed = false;
             if (engine.isSongPreloaded (next))
                 committed = engine.commitPreloadedSong (next, gapless);

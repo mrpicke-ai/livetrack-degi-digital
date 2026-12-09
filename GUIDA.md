@@ -43,8 +43,8 @@ Software Windows per la riproduzione di basi multitraccia dal vivo: **9 tracce i
 ## Modalità LIVE
 
 - Il brano selezionato si **arma** automaticamente (banner "ARMATO — premi SPAZIO").
-- **SPAZIO** avvia il brano; a fine brano lo stop è automatico e il **successivo viene caricato e armato** da solo.
-- Con *Impostazioni → Auto-start successivo* il brano seguente parte **da solo, gapless**: il passaggio è fatto dal motore audio nello stesso campione in cui finisce il brano precedente.
+- **SPAZIO** avvia il brano; a fine brano lo stop è automatico e il **successivo viene caricato e armato** da solo, ma **parte solo quando premi SPAZIO/PLAY** (vale anche in modalità prove). Si disattiva in *Impostazioni → A fine brano carica e arma il successivo*.
+- Solo se attivi *Impostazioni → Live: avvia da solo il brano successivo* (spento di default) il brano seguente parte **da solo, gapless**: il passaggio è fatto dal motore audio nello stesso campione in cui finisce il brano precedente.
 - **STOP** protetto: richiede doppia pressione entro 2 secondi.
 - **Cambio brano protetto**: durante la riproduzione un clic sulla scaletta (o le frecce) cambia brano solo se ripetuto entro 2 secondi sullo stesso brano. Si disattiva in *Impostazioni → Live: doppio clic per cambiare brano*.
 - **PERFORMANCE** → fullscreen con pulsanti grandi: SPAZIO play/pausa, frecce navigazione, ESC per uscire.

@@ -34,7 +34,7 @@ AudioSettingsTab::AudioSettingsTab (Engine& e) : engine (e)
         addAndMakeVisible (*c);
     for (auto* l : { &driverLabel, &deviceLabel, &rateLabel, &bufferLabel, &routingLabel, &infoLabel })
         addAndMakeVisible (*l);
-    for (auto* b : { &stereoLink, &autoStart, &preferAsio, &liveSwitchConfirm, &fadeOnStop })
+    for (auto* b : { &stereoLink, &armNextAtEnd, &autoStart, &preferAsio, &liveSwitchConfirm, &fadeOnStop })
     {
         b->setColour (juce::ToggleButton::textColourId, theme::text);
         addAndMakeVisible (*b);
@@ -60,6 +60,7 @@ AudioSettingsTab::AudioSettingsTab (Engine& e) : engine (e)
 void AudioSettingsTab::setStateFromSettings (const ProjectSettings& s)
 {
     stereoLink.setToggleState (s.stereoLinked, juce::dontSendNotification);
+    armNextAtEnd.setToggleState (s.armNextAtEnd, juce::dontSendNotification);
     autoStart.setToggleState (s.autoStartNext, juce::dontSendNotification);
     preferAsio.setToggleState (s.preferAsio, juce::dontSendNotification);
     liveSwitchConfirm.setToggleState (s.liveSwitchConfirm, juce::dontSendNotification);
@@ -208,6 +209,7 @@ ProjectSettings AudioSettingsTab::collectSettings() const
     s.sampleRate = rateBox.getText().getDoubleValue();
     s.bufferSize = bufferBox.getText().getIntValue();
     s.stereoLinked = stereoLink.getToggleState();
+    s.armNextAtEnd = armNextAtEnd.getToggleState();
     s.autoStartNext = autoStart.getToggleState();
     s.preferAsio = preferAsio.getToggleState();
     s.liveSwitchConfirm = liveSwitchConfirm.getToggleState();
@@ -258,6 +260,7 @@ void AudioSettingsTab::resized()
 
     area.removeFromTop (8);
     stereoLink.setBounds (area.removeFromTop (24));
+    armNextAtEnd.setBounds (area.removeFromTop (24));
     autoStart.setBounds (area.removeFromTop (24));
     preferAsio.setBounds (area.removeFromTop (24));
     liveSwitchConfirm.setBounds (area.removeFromTop (24));
@@ -519,7 +522,7 @@ SettingsWindow::SettingsWindow (Engine& e, const ProjectSettings& current,
     setUsingNativeTitleBar (true);
     setResizable (true, true);
     setResizeLimits (700, 480, 1600, 1200);
-    centreWithSize (760, 560);
+    centreWithSize (760, 640);
 }
 
 void SettingsWindow::closeButtonPressed()

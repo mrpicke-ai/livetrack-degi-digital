@@ -223,6 +223,7 @@ juce::var ProjectSettings::toVar() const
     v->setProperty ("stereoLinked", stereoLinked);
     v->setProperty ("eightTracks", eightTracks);
     v->setProperty ("autoStartNext", autoStartNext);
+    v->setProperty ("armNextAtEnd", armNextAtEnd);
     v->setProperty ("preferAsio", preferAsio);
     v->setProperty ("liveSwitchConfirm", liveSwitchConfirm);
     v->setProperty ("fadeOnStop", fadeOnStop);
@@ -257,6 +258,7 @@ ProjectSettings ProjectSettings::fromVar (const juce::var& v)
     s.stereoLinked = (bool) v["stereoLinked"];
     s.eightTracks = (bool) v["eightTracks"];
     s.autoStartNext = (bool) v["autoStartNext"];
+    if (v["armNextAtEnd"].isBool()) s.armNextAtEnd = (bool) v["armNextAtEnd"];
     if (v["preferAsio"].isBool()) s.preferAsio = (bool) v["preferAsio"];
     if (v["liveSwitchConfirm"].isBool()) s.liveSwitchConfirm = (bool) v["liveSwitchConfirm"];
     if (v["fadeOnStop"].isBool()) s.fadeOnStop = (bool) v["fadeOnStop"];

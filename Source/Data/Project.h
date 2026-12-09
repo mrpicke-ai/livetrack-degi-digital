@@ -91,7 +91,10 @@ struct ProjectSettings
     int bufferSize = 256;
     bool stereoLinked = false;
     bool eightTracks = false;
-    bool autoStartNext = false;   // live: parte subito il brano successivo a fine brano
+    bool autoStartNext = false;   // live: parte subito il brano successivo a fine brano (OFF di default)
+    // A fine brano il successivo viene caricato e ARMATO (parte solo con
+    // SPAZIO/PLAY). Vale in prove e in live.
+    bool armNextAtEnd = true;
     bool preferAsio = true;       // passa ad ASIO quando esiste il driver dedicato
     // Live: durante la riproduzione un clic sulla scaletta (o le frecce)
     // cambia brano solo se ripetuto entro 2 s sullo stesso brano.
