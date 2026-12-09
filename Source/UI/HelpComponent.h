@@ -139,9 +139,10 @@ PROMPTER TESTI (finestra TESTI)
 
 FUNZIONI ATTIVABILI
 - MENU -> Impostazioni -> scheda Funzioni: accendi o spegni prompter,
-  pedaliera MIDI, comandi MIDI in ingresso, avvio automatico del brano
-  successivo, doppio STOP in live, loop A/B, timeline, PERFORMANCE, TEST
-  AUDIO e suggerimenti tasti. Valgono subito e si salvano con il progetto.
+  pedaliera MIDI, comandi MIDI in ingresso, armo del brano successivo a
+  fine brano, avvio automatico (sconsigliato), doppio STOP e doppio clic
+  per cambiare brano in live, dissolvenza, loop A/B, timeline, PERFORMANCE,
+  TEST AUDIO e suggerimenti tasti. Valgono subito e si salvano con il progetto.
   Una funzione spenta sparisce dall'interfaccia e non invia nulla.
 
 AFFIDABILITA'

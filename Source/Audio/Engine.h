@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <algorithm>
 #include <array>
+#include <vector>
 #include <atomic>
 #include <memory>
 #include <map>
@@ -26,6 +28,15 @@ public:
         std::array<bool, MAX_TRACKS> loaded {};
         int64_t length = 0;   // durata del brano = durata massima delle tracce
         int sampleRate = 0;
+    };
+
+    // Mixer di un brano (gain/mute/solo) consegnato al thread audio insieme
+    // ai buffer del brano successivo: nel cambio gapless i livelli cambiano
+    // nello stesso campione in cui parte il nuovo brano.
+    struct MixerSnapshot
+    {
+        std::array<float, MAX_TRACKS> gains {};
+        std::array<bool, MAX_TRACKS> mutes {}, solos {};
     };
 
     struct TrackState
@@ -147,6 +158,7 @@ public:
     bool hasStagedSong() const { return stagedIndex.load (std::memory_order_acquire) != -2; }
     void discardStagedSong()
     {
+        const juce::ScopedLock sl (stagedLock);
         stagedSongCopy = Song();
         stagedBuffers.reset();
         stagedIndex.store (-2, std::memory_order_release);
@@ -168,6 +180,29 @@ public:
     bool commitPreloadedSong (const Song& song, bool keepTransport);
     void clearPreloadedSongs();
     void unloadSong();
+
+    //==============================================================================
+    // Cambio brano gapless eseguito DAL THREAD AUDIO: il brano successivo viene
+    // "armato" in anticipo (buffer già in RAM) e, a fine brano, il motore passa
+    // al nuovo nello stesso blocco audio, senza attendere il timer della GUI.
+    // Attivo solo in modalità live con "avvia automaticamente il successivo".
+    // Restituisce false se il brano non è né precaricato né staged.
+    bool armNextSong (const Song& song, int index);
+    void disarmNextSong();
+    int getArmedNextIndex() const { return nextIndex; }
+    bool isNextArmed (const Song& song, int index) const
+    {
+        return nextBuffers != nullptr && nextIndex == index && songCacheKey (song) == songCacheKey (nextSong);
+    }
+    // Thread GUI: true se il motore è passato da solo al brano armato
+    // (index = indice in scaletta). Aggiorna lo stato lato GUI del motore.
+    bool consumeAutoAdvance (int& index);
+    // Thread GUI: libera i buffer dismessi che il thread audio non usa più.
+    void releaseRetiredBuffers();
+
+    // Dissolvenza breve (un blocco audio) su stop/pausa/panic/cambio brano.
+    void setFadeEnabled (bool b) { fadeEnabled = b; }
+    bool isFadeEnabled() const { return fadeEnabled.load(); }
 
     //==============================================================================
     // MIDI
@@ -227,14 +262,24 @@ private:
 
     struct Command
     {
-        enum Type { play, pause, stop, panicCmd, seekTo } type;
+        enum Type { play, pause, stop, panicCmd, seekTo, swapSong, armNext } type;
         int64_t value = 0;
+        SongBuffers* bufs = nullptr;       // swapSong / armNext
+        MixerSnapshot* mixer = nullptr;    // armNext
     };
-    static constexpr int COMMAND_QUEUE_SIZE = 64;
+    static constexpr int COMMAND_QUEUE_SIZE = 256;
     Command commandQueue[COMMAND_QUEUE_SIZE];
     std::atomic<int> commandRead { 0 }, commandWrite { 0 };
+    // Più produttori (GUI + thread MIDI): serializzati tra loro da uno
+    // spinlock. Il thread audio (unico consumatore) non lo prende mai.
+    juce::SpinLock commandWriteLock;
     bool pushCommand (Command);
     void processCommands();   // solo thread audio
+    void beginFadeOut();      // solo thread audio
+    void renderSegment (float* const* out, int numOut, int offset, int count,
+                        const SongBuffers& b, int64_t pos,
+                        const float* gStart, const float* gStep,
+                        float mStart, float mStep, float* peaks);
 
     // AudioIODeviceCallback
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
@@ -255,14 +300,30 @@ private:
 
     std::map<juce::String, std::shared_ptr<SongBuffers>> preloadedSongs;
     mutable juce::CriticalSection preloadedSongsLock;
-    std::shared_ptr<SongBuffers> currentBuffers, stagedBuffers;
-    // Ultimo set di buffer "pensionati": trattenuti un commit in più per
-    // non liberare memoria ancora in uso dal callback audio in volo.
-    std::shared_ptr<SongBuffers> retiringBuffers;
-    // Puntatore grezzo specchiato di currentBuffers, letto dal thread audio:
-    // il control block del shared_ptr resta toccato SOLO dal thread GUI,
-    // così il callback audio non fa mai una copia racy del shared_ptr.
-    std::atomic<SongBuffers*> currentBuffersPtr { nullptr };
+    // Lato GUI: currentBuffers/nextBuffers possiedono i buffer; il thread
+    // audio riceve solo puntatori grezzi tramite la coda comandi.
+    std::shared_ptr<SongBuffers> currentBuffers, stagedBuffers, nextBuffers;
+    std::shared_ptr<MixerSnapshot> nextMixer;
+    Song nextSong;
+    int nextIndex = -1;
+    juce::CriticalSection stagedLock;   // staged* scritti dal pool, letti dalla GUI
+
+    // Oggetti dismessi: liberati solo quando il thread audio ha completato
+    // almeno un callback iniziato DOPO la dismissione (vedi callbackCounter).
+    struct Retired { std::shared_ptr<void> obj; uint64_t afterCallback; };
+    std::vector<Retired> retired;
+    void retire (std::shared_ptr<void> obj);
+    std::atomic<uint64_t> callbackCounter { 0 };
+
+    // Stato del thread audio (solo thread audio).
+    SongBuffers* audioBufs = nullptr;
+    SongBuffers* audioNextBufs = nullptr;
+    MixerSnapshot* audioNextMixer = nullptr;
+    SongBuffers* fadeBufs = nullptr;   // materiale da sfumare nel prossimo blocco
+    int64_t fadePos = 0;
+    std::atomic<SongBuffers*> audioPlayingPtr { nullptr };   // pubblicato dal thread audio
+    std::atomic<bool> autoAdvancedFlag { false };
+    std::atomic<bool> fadeEnabled { true };
     // Staging: un solo stage alla volta (pool multithread), con l'indice
     // del brano staged per evitare commit del brano sbagliato.
     std::atomic<bool> stagingBusy { false };
@@ -292,9 +353,7 @@ private:
     TrackState tracks[MAX_TRACKS];
     int numActiveTracks = DEFAULT_TRACKS;
     float audioThreadGain[MAX_TRACKS] = {};   // stato smoothing lato audio
-    float audioThreadMasterGain = 1.0f;
-    int fadeOutRemaining = 0;                 // campioni di fade residui (pause/stop/panic)
-    int fadeOutLength = 64;                 // durata del fade calibrata sul buffer
+    float audioThreadMasterGain = 0.0f;
     bool pendingPanicSilence = false;
 
     std::vector<MidiMapping> midiMappings;

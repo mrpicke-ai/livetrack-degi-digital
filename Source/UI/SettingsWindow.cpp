@@ -479,7 +479,7 @@ void MidiSettingsTab::timerCallback()
 //==============================================================================
 SettingsWindow::SettingsWindow (Engine& e, const ProjectSettings& current,
                                 std::function<void (const ProjectSettings&)> onApply,
-                                std::function<void (const FeatureFlags&, bool)> onFeaturesChanged)
+                                std::function<void (const ProjectSettings&)> onFeaturesChanged)
     : DocumentWindow ("Impostazioni", theme::background, DocumentWindow::closeButton)
 {
     working = current;
@@ -511,7 +511,7 @@ SettingsWindow::SettingsWindow (Engine& e, const ProjectSettings& current,
     setUsingNativeTitleBar (true);
     setResizable (true, true);
     setResizeLimits (700, 480, 1600, 1200);
-    centreWithSize (760, 560);
+    centreWithSize (760, 640);
 }
 
 void SettingsWindow::closeButtonPressed()
@@ -522,7 +522,7 @@ void SettingsWindow::closeButtonPressed()
 
 //==============================================================================
 FeaturesSettingsTab::FeaturesSettingsTab (ProjectSettings& s,
-                                          std::function<void (const FeatureFlags&, bool)> onChange)
+                                          std::function<void (const ProjectSettings&)> onChange)
     : settings (s), onChanged (std::move (onChange))
 {
     intro.setText ("Accendi o spegni le funzioni del programma. Le modifiche valgono subito "
@@ -535,8 +535,11 @@ FeaturesSettingsTab::FeaturesSettingsTab (ProjectSettings& s,
     addRow ("Prompter testi", "Finestra TESTI con il testo del brano, spostabile su un secondo monitor", f.prompter);
     addRow ("Pedaliera MIDI (Ampero)", "Striscia pedali in basso e invio automatico di preset/pedali a ogni brano", f.pedalboard);
     addRow ("Comandi da MIDI in ingresso", "Play/Stop/Brano succ./prec./Panic da pedali o controller MIDI mappati", f.midiControl);
-    addRow ("Avvio automatico del brano successivo", "LIVE: a fine brano parte subito il successivo (altrimenti resta armato)", settings.autoStartNext);
+    addRow ("A fine brano arma il successivo", "Il brano successivo viene caricato e armato: parte solo con SPAZIO/PLAY", settings.armNextAtEnd);
+    addRow ("Avvio automatico del brano successivo (sconsigliato)", "LIVE: a fine brano parte da solo il successivo, gapless. Spento = ogni brano parte a mano", settings.autoStartNext);
     addRow ("Doppia pressione per STOP in LIVE", "Protegge dalle pressioni accidentali durante il concerto", f.liveStopConfirm);
+    addRow ("Doppio clic per cambiare brano in LIVE", "Durante la riproduzione un clic sulla scaletta o le frecce cambiano brano solo se ripetuti entro 2 s", settings.liveSwitchConfirm);
+    addRow ("Dissolvenza su stop/pausa/panic", "Breve fade invece del taglio netto (anche al cambio brano)", settings.fadeOnStop);
     addRow ("Loop A/B", "Tasti Imposta A / Imposta B / LOOP in modalita' PROVE", f.loopAB);
     addRow ("Timeline del brano", "Forma d'onda con marker e testina cliccabile", f.timeline);
     addRow ("Tasto PERFORMANCE", "Schermata a tutto schermo con pulsanti grandi per il palco", f.performanceMode);
@@ -547,7 +550,7 @@ FeaturesSettingsTab::FeaturesSettingsTab (ProjectSettings& s,
     {
         for (auto* v : values) *v = true;
         syncToggles();
-        if (onChanged) onChanged (settings.features, settings.autoStartNext);
+        if (onChanged) onChanged (settings);
     };
     addAndMakeVisible (allOnButton);
 }
@@ -562,7 +565,7 @@ void FeaturesSettingsTab::addRow (const juce::String& name, const juce::String& 
     r.toggle->onClick = [this, &value, t = r.toggle.get()]
     {
         value = t->getToggleState();
-        if (onChanged) onChanged (settings.features, settings.autoStartNext);
+        if (onChanged) onChanged (settings);
     };
     addAndMakeVisible (*r.toggle);
 
@@ -594,7 +597,7 @@ void FeaturesSettingsTab::resized()
     allOnButton.setBounds (area.removeFromBottom (34).removeFromRight (150));
     for (auto& r : rows)
     {
-        auto row = area.removeFromTop (38);
+        auto row = area.removeFromTop (34);
         r.toggle->setBounds (row.removeFromTop (22));
         r.hint->setBounds (row.withTrimmedLeft (26));
     }

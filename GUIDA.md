@@ -38,14 +38,15 @@ Software Windows per la riproduzione di basi multitraccia dal vivo: **9 tracce i
 - **SPAZIO** Play/Pausa, clic sul righello = seek.
 - **Loop A/B**: posiziona il cursore, premi *Imposta A* e *Imposta B*, attiva **LOOP**.
 - Mixer: fader 0–2×, M/S, combo di routing per uscita, collega L/R opzionale.
-- **STOP** ferma e azzera; **PANIC** taglia tutto istantaneamente.
+- **STOP** ferma e azzera; **PANIC** taglia tutto. Entrambi (e pausa / cambio brano) fanno una dissolvenza brevissima per evitare il "pop": si disattiva in *Impostazioni → Funzioni → Dissolvenza su stop/pausa/panic*.
 
 ## Modalità LIVE
 
 - Il brano selezionato si **arma** automaticamente (banner "ARMATO — premi SPAZIO").
-- **SPAZIO** avvia il brano; a fine brano lo stop è automatico e il **successivo viene caricato e armato** da solo.
-- Con *Impostazioni → Funzioni → Avvio automatico del brano successivo* il brano seguente parte **da solo, gapless** (senza interruzione tra i brani).
+- **SPAZIO** avvia il brano; a fine brano lo stop è automatico e il **successivo viene caricato e armato** da solo, ma **parte solo quando premi SPAZIO/PLAY** (vale anche in modalità prove). Si disattiva in *Impostazioni → Funzioni → A fine brano arma il successivo*.
+- Solo se attivi *Impostazioni → Funzioni → Avvio automatico del brano successivo* (spento di default) il brano seguente parte **da solo, gapless**: il passaggio è fatto dal motore audio nello stesso campione in cui finisce il brano precedente.
 - **STOP** protetto: richiede doppia pressione entro 2 secondi.
+- **Cambio brano protetto**: durante la riproduzione un clic sulla scaletta (o le frecce) cambia brano solo se ripetuto entro 2 secondi sullo stesso brano. Si disattiva in *Impostazioni → Funzioni → Doppio clic per cambiare brano in LIVE*.
 - **PERFORMANCE** → fullscreen con pulsanti grandi: SPAZIO play/pausa, frecce navigazione, ESC per uscire.
 
 ## MIDI
@@ -55,7 +56,7 @@ Software Windows per la riproduzione di basi multitraccia dal vivo: **9 tracce i
 ## Brani
 
 - **+** → titolo, artista, BPM, note e un file per traccia (WAV/AIFF/FLAC/MP3).
-- La traccia **Click** può essere **generata dal BPM** (100 misure, accento sul primo battito).
+- La traccia **Click** può essere **generata dal BPM**: dura quanto la traccia più lunga già caricata nel brano (carica prima le altre tracce; senza altre tracce: 400 misure), segue la metrica del brano e ha un nome file univoco (BPM, battiti, sample rate, durata).
 - Durate e frequenze diverse tra i file vengono convertite automaticamente: le tracce restano sempre sincronizzate dal primo campione.
 
 ## Prompter testi
@@ -68,7 +69,7 @@ Software Windows per la riproduzione di basi multitraccia dal vivo: **9 tracce i
 
 ## Funzioni attivabili
 
-*Impostazioni → Funzioni*: ogni funzione opzionale (prompter, pedaliera MIDI, comandi MIDI in ingresso, auto-start successivo, doppio STOP in live, loop A/B, timeline, PERFORMANCE, TEST AUDIO, suggerimenti tasti) si accende o spegne al volo e viene salvata con il progetto.
+*Impostazioni → Funzioni*: ogni funzione opzionale (prompter, pedaliera MIDI, comandi MIDI in ingresso, armo/avvio del brano successivo, doppio STOP e doppio clic in live, dissolvenza, loop A/B, timeline, PERFORMANCE, TEST AUDIO, suggerimenti tasti) si accende o spegne al volo e viene salvata con il progetto.
 
 ## Affidabilità live
 

@@ -89,7 +89,7 @@ class FeaturesSettingsTab : public juce::Component
 {
 public:
     FeaturesSettingsTab (ProjectSettings& s,
-                         std::function<void (const FeatureFlags&, bool autoStartNext)> onChange);
+                         std::function<void (const ProjectSettings&)> onChange);
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -102,7 +102,7 @@ private:
     };
 
     ProjectSettings& settings;   // copia di lavoro della finestra
-    std::function<void (const FeatureFlags&, bool)> onChanged;
+    std::function<void (const ProjectSettings&)> onChanged;
     juce::Label intro;
     std::vector<Row> rows;
     juce::TextButton allOnButton { "Accendi tutto" };
@@ -119,7 +119,7 @@ class SettingsWindow : public juce::DocumentWindow
 public:
     SettingsWindow (Engine& e, const ProjectSettings& current,
                     std::function<void (const ProjectSettings&)> onApply,
-                    std::function<void (const FeatureFlags&, bool autoStartNext)> onFeaturesChanged);
+                    std::function<void (const ProjectSettings&)> onFeaturesChanged);
     void closeButtonPressed() override;
     std::function<void()> onClose;
 
