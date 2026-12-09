@@ -93,6 +93,11 @@ struct ProjectSettings
     bool eightTracks = false;
     bool autoStartNext = false;   // live: parte subito il brano successivo a fine brano
     bool preferAsio = true;       // passa ad ASIO quando esiste il driver dedicato
+    // Live: durante la riproduzione un clic sulla scaletta (o le frecce)
+    // cambia brano solo se ripetuto entro 2 s sullo stesso brano.
+    bool liveSwitchConfirm = true;
+    // Dissolvenza breve (un blocco audio) su stop/pausa/panic/cambio brano.
+    bool fadeOnStop = true;
     std::vector<MidiMapping> midiMappings;
 
     // Pedaliera MIDI in uscita (es. Hotone Ampero): identificativo dispositivo

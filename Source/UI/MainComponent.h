@@ -301,6 +301,10 @@ private:
     double lastKnownSampleRate = 0.0;
     bool clipLatched[MAX_TRACKS] = {};
     double lastStopPressMs = -10000.0;
+    int pendingSwitchIndex = -1;
+    double pendingSwitchMs = 0.0;
+    juce::String liveHintText;
+    double liveHintUntilMs = 0.0;
 
     juce::ThreadPool pool { 3 };
 
@@ -391,6 +395,14 @@ private:
     void refreshOverviewMarkers (const Song& song);
     void buildMixdownOverview (const Song& song);
     void selectSongFromList (int index);
+    // Live: doppio clic di conferma per cambiare brano in riproduzione.
+    bool confirmLiveSwitch (int targetIndex);
+    // Arma nel motore il brano successivo per il cambio gapless (o lo disarma).
+    void refreshArmedNext();
+    void onAutoAdvanced (int index);
+    // Aggiorna titolo, strip, waveform e pedaliera sul brano indicato.
+    void showSongInUI (const Song& song);
+    void syncStripsToSong (const Song& song);
 
     void updateTransportButtons();
     void updateOverviewOverlays();

@@ -34,7 +34,7 @@ AudioSettingsTab::AudioSettingsTab (Engine& e) : engine (e)
         addAndMakeVisible (*c);
     for (auto* l : { &driverLabel, &deviceLabel, &rateLabel, &bufferLabel, &routingLabel, &infoLabel })
         addAndMakeVisible (*l);
-    for (auto* b : { &stereoLink, &autoStart, &preferAsio })
+    for (auto* b : { &stereoLink, &autoStart, &preferAsio, &liveSwitchConfirm, &fadeOnStop })
     {
         b->setColour (juce::ToggleButton::textColourId, theme::text);
         addAndMakeVisible (*b);
@@ -62,6 +62,8 @@ void AudioSettingsTab::setStateFromSettings (const ProjectSettings& s)
     stereoLink.setToggleState (s.stereoLinked, juce::dontSendNotification);
     autoStart.setToggleState (s.autoStartNext, juce::dontSendNotification);
     preferAsio.setToggleState (s.preferAsio, juce::dontSendNotification);
+    liveSwitchConfirm.setToggleState (s.liveSwitchConfirm, juce::dontSendNotification);
+    fadeOnStop.setToggleState (s.fadeOnStop, juce::dontSendNotification);
 }
 
 juce::StringArray AudioSettingsTab::getDeviceNamesForCurrentType() const
@@ -208,6 +210,8 @@ ProjectSettings AudioSettingsTab::collectSettings() const
     s.stereoLinked = stereoLink.getToggleState();
     s.autoStartNext = autoStart.getToggleState();
     s.preferAsio = preferAsio.getToggleState();
+    s.liveSwitchConfirm = liveSwitchConfirm.getToggleState();
+    s.fadeOnStop = fadeOnStop.getToggleState();
     for (int i = 0; i < MAX_TRACKS; ++i)
     {
         if (i < (int) outputSelections.size())
@@ -256,6 +260,8 @@ void AudioSettingsTab::resized()
     stereoLink.setBounds (area.removeFromTop (24));
     autoStart.setBounds (area.removeFromTop (24));
     preferAsio.setBounds (area.removeFromTop (24));
+    liveSwitchConfirm.setBounds (area.removeFromTop (24));
+    fadeOnStop.setBounds (area.removeFromTop (24));
 
     auto buttons = area.removeFromBottom (34);
     closeButton.setBounds (buttons.removeFromRight (100));
@@ -490,11 +496,15 @@ SettingsWindow::SettingsWindow (Engine& e, const ProjectSettings& current,
     audio->setStateFromSettings (current);
     // Il tab Audio raccoglie un ProjectSettings nuovo: ripristina i campi
     // MIDI out scritti dal tab MIDI, altrimenti verrebbero azzerati ad Applica.
-    audio->onApplySettings = [this, cb = std::move (onApply)] (const ProjectSettings& s)
+    audio->onApplySettings = [this, &e, cb = std::move (onApply)] (const ProjectSettings& s)
     {
         ProjectSettings merged = s;
         merged.midiOutputId = working.midiOutputId;
         merged.midiChannel = working.midiChannel;
+        // Anche mappature MIDI (MIDI learn) e nomi traccia non sono nel tab
+        // Audio: senza questo, "Applica" li azzerava (comandi MIDI persi).
+        merged.midiMappings = e.getMidiMappings();
+        merged.trackNames = working.trackNames;
         if (cb) cb (merged);
     };
     auto* midi = new MidiSettingsTab (e, working);

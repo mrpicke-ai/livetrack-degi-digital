@@ -224,6 +224,8 @@ juce::var ProjectSettings::toVar() const
     v->setProperty ("eightTracks", eightTracks);
     v->setProperty ("autoStartNext", autoStartNext);
     v->setProperty ("preferAsio", preferAsio);
+    v->setProperty ("liveSwitchConfirm", liveSwitchConfirm);
+    v->setProperty ("fadeOnStop", fadeOnStop);
     v->setProperty ("midiOutputId", midiOutputId);
     v->setProperty ("midiChannel", midiChannel);
 
@@ -256,6 +258,8 @@ ProjectSettings ProjectSettings::fromVar (const juce::var& v)
     s.eightTracks = (bool) v["eightTracks"];
     s.autoStartNext = (bool) v["autoStartNext"];
     if (v["preferAsio"].isBool()) s.preferAsio = (bool) v["preferAsio"];
+    if (v["liveSwitchConfirm"].isBool()) s.liveSwitchConfirm = (bool) v["liveSwitchConfirm"];
+    if (v["fadeOnStop"].isBool()) s.fadeOnStop = (bool) v["fadeOnStop"];
     s.midiOutputId = v["midiOutputId"].toString();
     s.midiChannel = juce::jlimit (1, 16, (int) v["midiChannel"]);
     if (auto* a = v["midiMappings"].getArray())

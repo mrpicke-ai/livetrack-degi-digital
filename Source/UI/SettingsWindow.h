@@ -37,7 +37,9 @@ private:
     std::vector<std::pair<int, int>> outputSelections;
     juce::ToggleButton stereoLink { "Collega Backing L/R (stesso volume)" },
                        autoStart { "Live: avvia automaticamente il brano successivo a fine brano" },
-                       preferAsio { "Preferisci ASIO: usa il driver dedicato della scheda (consigliato)" };
+                       preferAsio { "Preferisci ASIO: usa il driver dedicato della scheda (consigliato)" },
+                       liveSwitchConfirm { "Live: in riproduzione serve un doppio clic per cambiare brano" },
+                       fadeOnStop { "Dissolvenza breve su stop, pausa, panic e cambio brano" };
     juce::TextButton applyButton { "Applica" }, closeButton { "Chiudi" };
     bool updating = false;
 
