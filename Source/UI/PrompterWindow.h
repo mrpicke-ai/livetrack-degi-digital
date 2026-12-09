@@ -124,6 +124,10 @@ public:
     std::function<void (const juce::String&)> onSave;
     std::function<void()> onCancel;
     std::function<double()> getPlayheadSeconds;
+    std::function<void()> onPlayPause;
+
+    // Tempo del brano mostrato nell'editor (aggiornato ~30 volte al secondo).
+    void setPlayhead (double posSec, bool playing);
 
     void startEditing (const juce::String& songTitle, const juce::String& text);
     void insertTimeAtCaretLine();
@@ -132,11 +136,12 @@ public:
     void resized() override;
 
 private:
-    juce::Label heading, help;
+    juce::Label heading, help, clock;
     juce::TextEditor editor;
     juce::TextButton saveButton { "SALVA" }, cancelButton { "ANNULLA" },
-                     stampButton { "INSERISCI TEMPO" }, clearTimesButton { "TOGLI TEMPI" },
-                     sectionButton { "+ SEZIONE" };
+                     stampButton { "INSERISCI TEMPO (F2)" }, clearTimesButton { "TOGLI TEMPI" },
+                     sectionButton { "+ SEZIONE" }, playButton { "PLAY (F5)" };
+    bool lastPlaying = false;
 
     void removeAllTimes();
 };
@@ -153,6 +158,9 @@ public:
     void setState (const PrompterState&);
     void openEditor();                       // modifica il testo del brano corrente
     bool isEditing() const;
+    // Inserisce il tempo nel verso sotto il cursore se l'editor e' aperto
+    // (usato anche dalla finestra principale: F2 funziona da entrambe).
+    bool stampTimeIfEditing();
 
     // songTitle = titolo al momento dell'apertura (verifica se la scaletta
     // e' stata riordinata mentre si scriveva).

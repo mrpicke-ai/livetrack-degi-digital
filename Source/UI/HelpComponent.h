@@ -125,9 +125,12 @@ PROMPTER TESTI (finestra TESTI)
     [Ritornello]   intestazione di sezione
     # nota         nota di regia (ambra, piccola)
     [01:23] verso  verso sincronizzato: arriva alla riga di lettura a 1:23
-- Sincronizzare: avvia il brano, metti il cursore sul primo verso e premi
-  INSERISCI TEMPO (F2) all'inizio di ogni verso: il tempo viene scritto e il
-  cursore passa al verso dopo. Senza tempi il testo scorre in proporzione
+- Sincronizzare: nell'editor clicca all'inizio del primo verso, premi PLAY
+  nell'editor (o F5; SPAZIO li' scrive uno spazio), poi premi INSERISCI
+  TEMPO (o F2, o Ctrl+T) ogni volta che il cantante attacca un verso: il
+  tempo viene scritto e il cursore passa al verso dopo. F2 e Ctrl+T
+  funzionano anche dalla finestra principale. In alto a destra vedi il
+  tempo del brano: se e' fermo (ambra) i tempi restano a 00:00. Poi SALVA. Senza tempi il testo scorre in proporzione
   alla durata del brano.
 - In lettura: Su/Giu' e PagSu/PagGiu' spostano il testo a mano, Home lo
   riallinea, Maiusc+Su/Giu' sposta la riga di lettura, +/- dimensione,
@@ -153,7 +156,7 @@ AFFIDABILITA'
 
 TASTI
 SPAZIO play/pausa | Frecce brano prec/succ | ESC esci da fullscreen
-Finestra TESTI: E modifica | F schermo intero | F2 inserisci tempo
+Finestra TESTI: E modifica | F schermo intero | F2/Ctrl+T inserisci tempo | F5 play
 )";
 }
 

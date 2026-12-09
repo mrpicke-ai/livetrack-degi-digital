@@ -484,10 +484,10 @@ PrompterEditor::PrompterEditor()
 
     help.setFont (juce::FontOptions().withHeight (15.0f));
     help.setColour (juce::Label::textColourId, theme::textDim);
-    help.setText ("Una riga per verso.  [Ritornello] = sezione   # nota = nota di regia   "
-                  "[01:23] = riga a tempo.  INSERISCI TEMPO (F2) scrive il tempo attuale del brano "
-                  "sulla riga del cursore e passa alla riga dopo: avvia il brano e premilo a ogni "
-                  "verso per sincronizzare.  Ctrl+S = salva.",
+    help.setText ("SINCRONIZZARE: 1) clicca all'inizio del primo verso  2) premi PLAY qui sotto (o F5)  "
+                  "3) ogni volta che il cantante attacca un verso premi INSERISCI TEMPO (o F2, o Ctrl+T): "
+                  "il tempo viene scritto e il cursore scende al verso dopo  4) SALVA.  "
+                  "[Ritornello] = sezione, # nota = nota di regia.",
                   juce::dontSendNotification);
     help.setJustificationType (juce::Justification::topLeft);
     help.setMinimumHorizontalScale (1.0f);   // va a capo invece di stringere il testo
@@ -504,7 +504,12 @@ PrompterEditor::PrompterEditor()
     editor.setColour (juce::CaretComponent::caretColourId, theme::primary);
     addAndMakeVisible (editor);
 
-    for (auto* b : { &saveButton, &cancelButton, &stampButton, &clearTimesButton, &sectionButton })
+    clock.setFont (juce::FontOptions().withHeight (22.0f).withStyle ("Bold"));
+    clock.setColour (juce::Label::textColourId, theme::screenText);
+    clock.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (clock);
+
+    for (auto* b : { &saveButton, &cancelButton, &stampButton, &clearTimesButton, &sectionButton, &playButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);   // il cursore resta nell'editor
@@ -518,6 +523,9 @@ PrompterEditor::PrompterEditor()
     saveButton.onClick = [this] { if (onSave) onSave (editor.getText()); };
     cancelButton.onClick = [this] { if (onCancel) onCancel(); };
     stampButton.onClick = [this] { insertTimeAtCaretLine(); };
+    stampButton.setColour (juce::TextButton::buttonColourId, theme::warning);
+    stampButton.setColour (juce::TextButton::textColourOffId, juce::Colours::black);
+    playButton.onClick = [this] { if (onPlayPause) onPlayPause(); editor.grabKeyboardFocus(); };
     clearTimesButton.onClick = [this] { removeAllTimes(); };
     sectionButton.onClick = [this]
     {
@@ -532,6 +540,19 @@ void PrompterEditor::startEditing (const juce::String& songTitle, const juce::St
     editor.setText (text, false);
     editor.setCaretPosition (0);
     editor.grabKeyboardFocus();
+}
+
+void PrompterEditor::setPlayhead (double posSec, bool playing)
+{
+    const auto text = (playing ? juce::String ("IN RIPRODUZIONE  ") : juce::String ("FERMO  "))
+                      + formatPrompterTime (posSec);
+    if (clock.getText() != text) clock.setText (text, juce::dontSendNotification);
+    if (playing != lastPlaying)
+    {
+        lastPlaying = playing;
+        playButton.setButtonText (playing ? "PAUSA (F5)" : "PLAY (F5)");
+        clock.setColour (juce::Label::textColourId, playing ? theme::screenText : theme::warning);
+    }
 }
 
 void PrompterEditor::insertTimeAtCaretLine()
@@ -575,7 +596,9 @@ void PrompterEditor::paint (juce::Graphics& g) { g.fillAll (theme::background); 
 void PrompterEditor::resized()
 {
     auto area = getLocalBounds().reduced (12);
-    heading.setBounds (area.removeFromTop (28));
+    auto top = area.removeFromTop (28);
+    clock.setBounds (top.removeFromRight (320));
+    heading.setBounds (top);
     help.setBounds (area.removeFromTop (58));
     auto buttons = area.removeFromBottom (40);
     area.removeFromBottom (8);
@@ -583,7 +606,8 @@ void PrompterEditor::resized()
 
     saveButton.setBounds (buttons.removeFromRight (120).reduced (3));
     cancelButton.setBounds (buttons.removeFromRight (110).reduced (3));
-    stampButton.setBounds (buttons.removeFromLeft (170).reduced (3));
+    playButton.setBounds (buttons.removeFromLeft (120).reduced (3));
+    stampButton.setBounds (buttons.removeFromLeft (190).reduced (3));
     clearTimesButton.setBounds (buttons.removeFromLeft (130).reduced (3));
     sectionButton.setBounds (buttons.removeFromLeft (120).reduced (3));
 }
@@ -633,6 +657,7 @@ public:
         editor.onSave = [this] (const juce::String& text) { owner.finishEditing (true, text); };
         editor.onCancel = [this] { owner.finishEditing (false, {}); };
         editor.getPlayheadSeconds = [this] { return owner.state.posSec; };
+        editor.onPlayPause = [this] { if (owner.onTransport) owner.onTransport (TransportCommand::playPause); };
 
         addMouseListener (this, true);
         refreshButtons();
@@ -804,13 +829,21 @@ void PrompterWindow::placeInitially()
         setBounds (target->userArea.withSizeKeepingCentre (juce::jmin (1000, target->userArea.getWidth() - 40),
                                                            juce::jmin (720, target->userArea.getHeight() - 40)));
     else
-        centreWithSize (1000, 720);
+        setBounds (100, 100, 1000, 720);   // nessun monitor rilevato: posizione fissa
 }
 
 void PrompterWindow::setState (const PrompterState& s)
 {
     state = s;
     content->view.setState (s);
+    if (content->isEditing()) content->editor.setPlayhead (s.posSec, s.playing);
+}
+
+bool PrompterWindow::stampTimeIfEditing()
+{
+    if (! isEditing()) return false;
+    content->editor.insertTimeAtCaretLine();
+    return true;
 }
 
 bool PrompterWindow::isEditing() const { return content->isEditing(); }
@@ -863,9 +896,17 @@ bool PrompterWindow::keyPressed (const juce::KeyPress& key)
     if (isEditing())
     {
         // Tasti non usati dall'editor di testo
-        if (key == juce::KeyPress::F2Key)
+        // F2 (sui portatili a volte Fn+F2), in alternativa Ctrl+T o Ctrl+Invio.
+        if (key == juce::KeyPress::F2Key
+            || key == juce::KeyPress ('t', juce::ModifierKeys::commandModifier, 0)
+            || key == juce::KeyPress (juce::KeyPress::returnKey, juce::ModifierKeys::commandModifier, 0))
         {
             content->editor.insertTimeAtCaretLine();
+            return true;
+        }
+        if (key == juce::KeyPress::F5Key)
+        {
+            if (onTransport) onTransport (TransportCommand::playPause);
             return true;
         }
         if (key == juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0))

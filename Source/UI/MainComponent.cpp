@@ -1390,6 +1390,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return false;
     }
     if (key == juce::KeyPress::spaceKey) { triggerCommand (TransportCommand::playPause); return true; }
+    // Sincronizzazione testi: con l'editor del prompter aperto, F2 / Ctrl+T
+    // scrivono il tempo anche se il fuoco e' sulla finestra principale
+    // (dopo aver premuto PLAY qui).
+    if (prompterWindow != nullptr
+        && (key == juce::KeyPress::F2Key
+            || key == juce::KeyPress ('t', juce::ModifierKeys::commandModifier, 0))
+        && prompterWindow->stampTimeIfEditing())
+        return true;
     if (key == juce::KeyPress::rightKey) { triggerCommand (TransportCommand::next); return true; }
     if (key == juce::KeyPress::leftKey) { triggerCommand (TransportCommand::prev); return true; }
     return false;

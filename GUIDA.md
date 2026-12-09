@@ -64,7 +64,7 @@ Software Windows per la riproduzione di basi multitraccia dal vivo: **9 tracce i
 - Tasto **TESTI** (o *MENU → Testi*) apre una finestra separata con il testo del brano corrente: trascinala sul **secondo monitor** e premi **SCHERMO INTERO** (tasto `F`). **MONITOR >** la sposta sul monitor successivo; posizione e aspetto vengono ricordati sul PC (`prompter.json` nella cartella dati).
 - **MODIFICA** (tasto `E`) apre l'editor: il testo è salvato con il brano nella scaletta.
 - Sintassi facoltativa: `[Ritornello]` = sezione, `# nota` = nota di regia, `[01:23] verso` = verso sincronizzato.
-- Sincronizzazione: avvia il brano e premi **INSERISCI TEMPO** (`F2`) all'inizio di ogni verso. Senza tempi il testo scorre in proporzione alla durata del brano.
+- Sincronizzazione: in **MODIFICA** clicca all'inizio del primo verso, premi **PLAY (F5)** nell'editor, poi **INSERISCI TEMPO** (`F2` o `Ctrl+T`, anche dalla finestra principale) ogni volta che attacca un verso; infine **SALVA**. In alto a destra l'editor mostra il tempo del brano (ambra = fermo). Senza tempi il testo scorre in proporzione alla durata del brano.
 - Aspetto modificabile: dimensione, colori, specchio (vetro teleprompter), maiuscolo, allineamento, scorrimento automatico/manuale, intestazione. Frecce Su/Giù spostano il testo a mano.
 
 ## Funzioni attivabili
