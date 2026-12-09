@@ -101,6 +101,7 @@ private:
     std::vector<LaidOutLine> layout;
     float contentHeight = 0.0f;
     bool hasTimedLines = false;
+    int timedCount = 0;
     float nudgePx = 0.0f;
     float shownY = 0.0f;        // posizione animata (pixel del contenuto alla riga di lettura)
     bool snapNext = true;       // al cambio brano salta senza animazione

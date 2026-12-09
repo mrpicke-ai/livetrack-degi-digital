@@ -208,8 +208,25 @@ void PrompterView::setState (const PrompterState& s)
     {
         lastLyrics = s.lyrics;
         lines = parsePrompterText (s.lyrics);
-        hasTimedLines = std::any_of (lines.begin(), lines.end(),
-                                     [] (const PrompterLine& l) { return l.timeSec >= 0.0; });
+
+        // Tempi inutilizzabili (tipico: INSERISCI TEMPO premuto a brano
+        // fermo -> tutti 00:00): un tempo non crescente viene ignorato e, se
+        // non resta almeno un tempo > 0, lo scorrimento torna proporzionale
+        // invece di saltare alla fine e restare fermo.
+        double lastT = -1.0;
+        int usable = 0;
+        for (auto& l : lines)
+        {
+            if (l.timeSec < 0.0) continue;
+            if (l.timeSec <= lastT) { l.timeSec = -1.0; continue; }
+            lastT = l.timeSec;
+            if (l.timeSec > 0.0) ++usable;
+        }
+        hasTimedLines = usable > 0;
+        if (! hasTimedLines)
+            for (auto& l : lines) l.timeSec = -1.0;
+        timedCount = 0;
+        for (auto& l : lines) if (l.timeSec >= 0.0) ++timedCount;
         relayout();
         repaint();
     }
@@ -353,11 +370,21 @@ void PrompterView::animate()
     if (snapNext) { shownY = target; snapNext = false; }
     else
     {
-        shownY += (target - shownY) * 0.18f;
+        shownY += (target - shownY) * 0.3f;
         if (std::abs (target - shownY) < 0.25f) shownY = target;
     }
 
-    const int line = lineAtY (shownY + lineHeightGuess() * 0.3f);
+    int line = lineAtY (shownY + lineHeightGuess() * 0.3f);
+    if (hasTimedLines && look.autoScroll && nudgePx == 0.0f)
+    {
+        // Testo a tempo: la riga evidenziata e' quella del verso che si sta
+        // cantando ORA (ultimo tempo raggiunto), non quella sotto la linea.
+        int byTime = -1;
+        for (int i = 0; i < (int) lines.size(); ++i)
+            if (lines[(size_t) i].timeSec >= 0.0 && lines[(size_t) i].timeSec <= state.posSec + 0.05)
+                byTime = i;
+        if (byTime >= 0) line = byTime;
+    }
     const bool lineChanged = line != currentLine;
     currentLine = line;
 
@@ -388,7 +415,7 @@ void PrompterView::paint (juce::Graphics& g)
         };
         g.setColour (sc.text);
         g.setFont (prompterFont (look, 34.0f, "Bold"));
-        auto timeArea = h.removeFromRight (260);
+        auto timeArea = h.removeFromRight (380);
         if (state.songIndex >= 0)
             g.drawText (fmt (state.posSec) + "  -" + fmt (state.lenSec - state.posSec),
                         timeArea.removeFromTop (44), juce::Justification::centredRight);
@@ -405,7 +432,15 @@ void PrompterView::paint (juce::Graphics& g)
                               juce::Justification::centredLeft, 1, 0.7f);
         }
 
-        auto bar = headerArea.removeFromBottom (4).toFloat();
+        // Modalita' di scorrimento: utile per capire subito se i tempi valgono.
+        g.setColour (sc.text.withAlpha (0.8f));
+        g.setFont (prompterFont (look, 15.0f, "Regular"));
+        const auto mode = ! look.autoScroll ? juce::String ("SCORRIMENTO A MANO")
+                        : hasTimedLines     ? "SINCRONIZZATO (" + juce::String (timedCount) + " TEMPI)"
+                                            : juce::String ("SCORRIMENTO PROPORZIONALE (NESSUN TEMPO)");
+        g.drawText (mode, timeArea.removeFromTop (20), juce::Justification::centredRight);
+
+        auto bar = headerArea.withTrimmedTop (headerArea.getHeight() - 4).toFloat();   // copia: paint non deve modificare headerArea
         g.setColour (sc.text.withAlpha (0.25f));
         g.fillRect (bar);
         if (state.lenSec > 0.0)
