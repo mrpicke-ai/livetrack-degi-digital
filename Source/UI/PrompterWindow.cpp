@@ -196,6 +196,15 @@ void PrompterView::setState (const PrompterState& s)
 {
     const bool songChanged = s.songIndex != lastSongIndex;
     const bool textChanged = s.lyrics != lastLyrics;
+
+    // Lo spostamento manuale (rotella/frecce) vale solo fino al prossimo
+    // salto della testina: riavvio, stop, click sulla timeline. Senza questo,
+    // chi a fine brano riportava su il testo con la rotella lo ritrovava
+    // bloccato al riavvio (l'offset annullava lo scorrimento).
+    const double jump = s.posSec - state.posSec;
+    const bool restarted = s.posSec < 0.5 && state.posSec > 1.0;
+    if (! songChanged && (restarted || (look.autoScroll && std::abs (jump) > 1.5)))
+        nudgePx = 0.0f;
     state = s;
 
     if (songChanged)
