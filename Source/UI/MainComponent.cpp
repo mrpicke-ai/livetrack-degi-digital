@@ -74,7 +74,7 @@ MainComponent::MainComponent (Engine& e)
     xrunLabel.setColour (juce::Label::textColourId, theme::screenTextDim);
     addAndMakeVisible (xrunLabel);
 
-    for (auto* b : { &menuButton, &modeButton, &performanceButton })
+    for (auto* b : { &menuButton, &modeButton, &performanceButton, &lyricsButton })
     {
         b->setColour (juce::TextButton::buttonColourId, theme::surface);
         b->setColour (juce::TextButton::textColourOffId, theme::textOnPanel);
@@ -135,9 +135,19 @@ MainComponent::MainComponent (Engine& e)
             m.addItem ("Duplica brano", [this] { duplicateSong (currentSongIndex); });
             m.addItem ("Elimina brano", [this] { deleteSong (currentSongIndex); });
         }
+        if (project.settings.features.prompter)
+        {
+            m.addSeparator();
+            m.addItem ("Testi (prompter)…", [this] { showPrompter (false); });
+            m.addItem ("Modifica testo del brano…", currentSongIndex >= 0, false,
+                       [this] { showPrompter (true); });
+        }
         m.addSeparator();
         m.addItem ("Impostazioni…", [this]
         {
+            // Finestra aperta: le mappature MIDI devono essere nel motore
+            // anche se i comandi MIDI sono spenti (Impara/Cancella lavorano li').
+            engine.setMidiMappings (project.settings.midiMappings);
             settingsWindow = std::make_unique<SettingsWindow> (engine, project.settings,
                 [this] (const ProjectSettings& applied)
                 {
@@ -146,13 +156,28 @@ MainComponent::MainComponent (Engine& e)
                     applySettingsToEngine (s);
                     project.settings = s;
                     collectSettingsFromEngine();
+                    applyFeatures();
+                    autosave();
+                },
+                [this] (const ProjectSettings& w)
+                {
+                    // Solo i campi della scheda Funzioni (valgono subito).
+                    project.settings.features = w.features;
+                    project.settings.autoStartNext = w.autoStartNext;
+                    project.settings.armNextAtEnd = w.armNextAtEnd;
+                    project.settings.liveSwitchConfirm = w.liveSwitchConfirm;
+                    project.settings.fadeOnStop = w.fadeOnStop;
+                    project.settings.midiMappings = engine.getMidiMappings();
+                    applyFeatures();
                     autosave();
                 });
             settingsWindow->onClose = [this]
             {
+                project.settings.midiMappings = engine.getMidiMappings();   // Impara / Cancella
                 collectSettingsFromEngine();
                 autosave();
                 settingsWindow.reset();
+                applyFeatures();   // ora a finestra chiusa: MIDI in ingresso spento se richiesto
             };
             settingsWindow->addToDesktop();
             settingsWindow->setVisible (true);
@@ -175,8 +200,10 @@ MainComponent::MainComponent (Engine& e)
 
     modeButton.onClick = [this] { setLiveMode (! engine.isLiveMode()); };
     performanceButton.onClick = [this] { enterPerformance(); };
+    lyricsButton.onClick = [this] { showPrompter (false); };
     addAndMakeVisible (modeButton);
     addAndMakeVisible (performanceButton);
+    addAndMakeVisible (lyricsButton);
 
     //==========================================================================
     // Titolo brano in esecuzione (grande e ben leggibile)
@@ -350,6 +377,7 @@ MainComponent::MainComponent (Engine& e)
     rebuildSongSlots();
     preloadCurrentSetlist();
     setLiveMode (false); // modalita' prove di default
+    applyFeatures();
 
     engine.addListener (this);
     lastKnownSampleRate = engine.getDeviceSampleRate();
@@ -362,6 +390,7 @@ MainComponent::~MainComponent()
     pool.removeAllJobs (true, 2000);
     helpWindow.reset();
     settingsWindow.reset();
+    prompterWindow.reset();
 }
 
 juce::File MainComponent::defaultSessionFile() const
@@ -408,6 +437,7 @@ void MainComponent::newProject()
     songInfo.setText ({}, juce::dontSendNotification);
     applySettingsToEngine (project.settings);
     collectSettingsFromEngine();
+    applyFeatures();
 }
 
 void MainComponent::openProject()
@@ -432,6 +462,7 @@ void MainComponent::openProject()
         overview.clear();
         applySettingsToEngine (project.settings);
         collectSettingsFromEngine();
+        applyFeatures();
         refreshSetlistUI();
         rebuildSongSlots();
         preloadCurrentSetlist();
@@ -1030,7 +1061,7 @@ void MainComponent::triggerCommand (TransportCommand c)
             break;
 
         case TransportCommand::stop:
-            if (engine.isLiveMode())
+            if (engine.isLiveMode() && project.settings.features.liveStopConfirm)
             {
                 // Protezione dalle pressioni accidentali: doppia pressione entro 2 s.
                 auto now = juce::Time::getMillisecondCounter();
@@ -1077,7 +1108,7 @@ void MainComponent::setLiveMode (bool live)
     modeButton.setColour (juce::TextButton::buttonColourId, live ? theme::danger : theme::surface);
     modeButton.setColour (juce::TextButton::textColourOffId,
                           live ? juce::Colours::white : theme::textOnPanel);
-    bool loopVisible = ! live;
+    bool loopVisible = ! live && project.settings.features.loopAB;
     setLoopAButton.setVisible (loopVisible);
     setLoopBButton.setVisible (loopVisible);
     loopToggle.setVisible (loopVisible);
@@ -1089,7 +1120,7 @@ void MainComponent::setLiveMode (bool live)
 void MainComponent::updateTransportButtons()
 {
     playButton.setButtonText (engine.isPlaying() ? "PAUSA" : "PLAY");
-    if (engine.isLiveMode() && engine.isPlaying())
+    if (engine.isLiveMode() && engine.isPlaying() && project.settings.features.liveStopConfirm)
         stopButton.setButtonText ("STOP (x2)");
     else stopButton.setButtonText ("STOP");
     armed = armed && ! engine.isPlaying();
@@ -1201,6 +1232,8 @@ void MainComponent::timerCallback()
         performance.update (engine.getLoadedSongTitle(), getNextSongName(),
                             engine.isPlaying(), armed, posSec,
                             juce::jmax (0.0, lenSec - posSec), pos, len);
+
+    updatePrompter();
 }
 
 //==========================================================================
@@ -1211,7 +1244,8 @@ void MainComponent::applySettingsToEngine (const ProjectSettings& s)
     engine.setStereoLinked (s.stereoLinked);
     engine.setAutoStartNext (s.autoStartNext);
     engine.setFadeEnabled (s.fadeOnStop);
-    engine.setMidiMappings (s.midiMappings);
+    engine.setMidiMappings ((s.features.midiControl || settingsWindow != nullptr)
+                                ? s.midiMappings : std::vector<MidiMapping>());
     engine.setMidiOutputDevice (s.midiOutputId);
     amperoStrip.setMidiChannel (s.midiChannel);
 
@@ -1356,6 +1390,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return false;
     }
     if (key == juce::KeyPress::spaceKey) { triggerCommand (TransportCommand::playPause); return true; }
+    // Sincronizzazione testi: con l'editor del prompter aperto, F2 / Ctrl+T
+    // scrivono il tempo anche se il fuoco e' sulla finestra principale
+    // (dopo aver premuto PLAY qui).
+    if (prompterWindow != nullptr
+        && (key == juce::KeyPress::F2Key
+            || key == juce::KeyPress ('t', juce::ModifierKeys::commandModifier, 0))
+        && prompterWindow->stampTimeIfEditing())
+        return true;
     if (key == juce::KeyPress::rightKey) { triggerCommand (TransportCommand::next); return true; }
     if (key == juce::KeyPress::leftKey) { triggerCommand (TransportCommand::prev); return true; }
     return false;
@@ -1369,7 +1411,7 @@ void MainComponent::paint (juce::Graphics& g)
     // Pannelli console con bevel e rivetti (la scaletta si disegna da sola)
     SpaceLookAndFeel::drawPanel (g, headerPanel);
     SpaceLookAndFeel::drawPanel (g, titlePanel);
-    SpaceLookAndFeel::drawPanel (g, overviewPanel);
+    if (! overviewPanel.isEmpty()) SpaceLookAndFeel::drawPanel (g, overviewPanel);
     SpaceLookAndFeel::drawPanel (g, consolePanel);
     SpaceLookAndFeel::drawPanel (g, transportPanel);
 
@@ -1432,9 +1474,13 @@ void MainComponent::resized()
     projectNameLabel.setBounds (titles);
 
     // Pulsanti a destra
-    auto buttons = header.removeFromRight (juce::jmin (header.getWidth(), 370));
+    const auto& features = project.settings.features;
+    auto buttons = header.removeFromRight (juce::jmin (header.getWidth(), 470));
     menuButton.setBounds (buttons.removeFromRight (40).reduced (3));
-    performanceButton.setBounds (buttons.removeFromRight (152).reduced (3));
+    performanceButton.setBounds (features.performanceMode ? buttons.removeFromRight (152).reduced (3)
+                                                          : juce::Rectangle<int>());
+    lyricsButton.setBounds (features.prompter ? buttons.removeFromRight (96).reduced (3)
+                                              : juce::Rectangle<int>());
     modeButton.setBounds (buttons.removeFromRight (142).reduced (3));
     buttons.removeFromRight (8);
 
@@ -1466,8 +1512,16 @@ void MainComponent::resized()
 
     //==========================================================================
     // Timeline overview (170 px)
-    overviewPanel = area.removeFromTop (170).reduced (4, 4);
-    overview.setBounds (overviewPanel.reduced (6, 6));
+    if (features.timeline)
+    {
+        overviewPanel = area.removeFromTop (170).reduced (4, 4);
+        overview.setBounds (overviewPanel.reduced (6, 6));
+    }
+    else
+    {
+        overviewPanel = {};
+        overview.setBounds ({});
+    }
 
     //==========================================================================
     // Trasporto in basso (64 px)
@@ -1481,14 +1535,16 @@ void MainComponent::resized()
     else
         progress.setBounds ({});
     transport.removeFromRight (8);
-    hintsLabel.setBounds (transport.removeFromRight (juce::jmin (480, transport.getWidth() / 2)));
+    hintsLabel.setBounds (features.keyHints
+                              ? transport.removeFromRight (juce::jmin (480, transport.getWidth() / 2))
+                              : juce::Rectangle<int>());
 
     // Blocco navigazione + loop
     prevButton.setBounds (transport.removeFromLeft (52).reduced (2));
     nextButton.setBounds (transport.removeFromLeft (52).reduced (2));
     transport.removeFromLeft (8);
 
-    const bool loopsVisible = ! engine.isLiveMode();
+    const bool loopsVisible = ! engine.isLiveMode() && features.loopAB;
     setLoopAButton.setVisible (loopsVisible);
     setLoopBButton.setVisible (loopsVisible);
     loopToggle.setVisible (loopsVisible);
@@ -1507,14 +1563,15 @@ void MainComponent::resized()
     }
 
     // Test tone: sempre visibile, anche in live
-    if (transport.getWidth() > 110)
+    if (features.testTone && transport.getWidth() > 110)
         testToneButton.setBounds (transport.removeFromLeft (104).reduced (2));
     else
         testToneButton.setBounds ({});
 
     //==========================================================================
     // Striscia pedaliera MIDI (104 px, sopra il trasporto)
-    amperoStrip.setBounds (area.removeFromBottom (104).reduced (4, 4));
+    amperoStrip.setBounds (features.pedalboard ? area.removeFromBottom (104).reduced (4, 4)
+                                               : juce::Rectangle<int>());
 
     //==========================================================================
     // Console canali: tutto lo spazio rimanente
@@ -1539,5 +1596,125 @@ void MainComponent::resized()
     //==========================================================================
     // Overlay performance a tutto schermo
     performance.setBounds (getLocalBounds());
+}
+
+//==========================================================================
+// Funzioni attivabili (MENU -> Impostazioni -> Funzioni)
+void MainComponent::applyFeatures()
+{
+    const auto& f = project.settings.features;
+
+    engine.setAutoStartNext (project.settings.autoStartNext);
+    engine.setFadeEnabled (project.settings.fadeOnStop);
+    // Comandi MIDI in ingresso: con la finestra Impostazioni aperta restano
+    // attivi (serve per "Impara"); alla chiusura si riapplica lo stato.
+    engine.setMidiMappings ((f.midiControl || settingsWindow != nullptr)
+                                ? project.settings.midiMappings : std::vector<MidiMapping>());
+
+    amperoStrip.setActive (f.pedalboard);
+    amperoStrip.setVisible (f.pedalboard);
+    overview.setVisible (f.timeline);
+    hintsLabel.setVisible (f.keyHints);
+
+    performanceButton.setVisible (f.performanceMode);
+    if (! f.performanceMode && performanceVisible) exitPerformance();
+
+    testToneButton.setVisible (f.testTone);
+    if (! f.testTone && engine.isTestToneActive())
+    {
+        engine.setTestTone (false);
+        testToneButton.setToggleState (false, juce::dontSendNotification);
+        testToneButton.setButtonText ("TEST AUDIO");
+    }
+
+    if (! f.loopAB && engine.isLoopEnabled())
+    {
+        engine.setLoopEnabled (false);
+        loopToggle.setToggleState (false, juce::dontSendNotification);
+        loopToggle.setButtonText ("LOOP OFF");
+    }
+
+    lyricsButton.setVisible (f.prompter);
+    if (! f.prompter) prompterWindow.reset();
+
+    setLiveMode (engine.isLiveMode());   // visibilita' dei tasti loop
+    updateTransportButtons();
+    resized();
+    repaint();
+}
+
+//==========================================================================
+// Prompter testi (finestra separata, anche su un secondo monitor)
+void MainComponent::showPrompter (bool editLyrics)
+{
+    if (! project.settings.features.prompter) return;
+    if (prompterWindow == nullptr)
+    {
+        prompterWindow = std::make_unique<PrompterWindow>();
+        prompterWindow->onTransport = [this] (TransportCommand c) { triggerCommand (c); };
+        prompterWindow->onLyricsEdited = [this] (int index, const juce::String& title,
+                                                 const juce::String& lyrics)
+        {
+            saveLyrics (index, title, lyrics);
+        };
+    }
+    prompterWindow->setVisible (true);
+    prompterWindow->toFront (true);
+    updatePrompter();
+    if (editLyrics) prompterWindow->openEditor();
+}
+
+void MainComponent::updatePrompter()
+{
+    if (prompterWindow == nullptr || ! prompterWindow->isVisible()) return;
+
+    PrompterState st;
+    auto& songs = currentSetlist().songs;
+    if (juce::isPositiveAndBelow (currentSongIndex, (int) songs.size()))
+    {
+        const auto& song = songs[(size_t) currentSongIndex];
+        st.songIndex = currentSongIndex;
+        st.title = song.title;
+        st.lyrics = song.lyrics;
+        st.nextTitle = getNextSongName();
+    }
+    const double rate = engine.getDeviceSampleRate();
+    st.posSec = rate > 0 ? (double) engine.getPositionSamples() / rate : 0.0;
+    st.lenSec = rate > 0 ? (double) engine.getLengthSamples() / rate : 0.0;
+    st.playing = engine.isPlaying();
+    prompterWindow->setState (st);
+}
+
+void MainComponent::saveLyrics (int songIndex, const juce::String& songTitle,
+                                const juce::String& lyrics)
+{
+    // Il brano potrebbe essere stato spostato mentre si scriveva il testo:
+    // verifica il titolo e, se serve, ritrova il brano per titolo.
+    auto& songs = currentSetlist().songs;
+    int target = -1;
+    if (juce::isPositiveAndBelow (songIndex, (int) songs.size())
+        && songs[(size_t) songIndex].title == songTitle)
+        target = songIndex;
+    else
+    {
+        int matches = 0;
+        for (int i = 0; i < (int) songs.size(); ++i)
+            if (songs[(size_t) i].title == songTitle) { target = i; ++matches; }
+        if (matches != 1) target = -1;
+    }
+
+    if (target < 0)
+    {
+        juce::SystemClipboard::copyTextToClipboard (lyrics);
+        juce::AlertWindow::showMessageBoxAsync (
+            juce::AlertWindow::WarningIcon, "Testi",
+            "Non trovo piu' il brano \"" + songTitle + "\" nella scaletta (spostato, rinominato "
+            "o eliminato). Il testo NON e' stato salvato ma e' stato copiato negli appunti: "
+            "incollalo con Ctrl+V nel brano giusto.");
+        return;
+    }
+    songs[(size_t) target].lyrics = lyrics;
+    autosave();
+    updatePrompter();
 }
 }

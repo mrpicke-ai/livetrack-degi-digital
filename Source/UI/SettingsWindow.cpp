@@ -34,7 +34,7 @@ AudioSettingsTab::AudioSettingsTab (Engine& e) : engine (e)
         addAndMakeVisible (*c);
     for (auto* l : { &driverLabel, &deviceLabel, &rateLabel, &bufferLabel, &routingLabel, &infoLabel })
         addAndMakeVisible (*l);
-    for (auto* b : { &stereoLink, &armNextAtEnd, &autoStart, &preferAsio, &liveSwitchConfirm, &fadeOnStop })
+    for (auto* b : { &stereoLink, &preferAsio })
     {
         b->setColour (juce::ToggleButton::textColourId, theme::text);
         addAndMakeVisible (*b);
@@ -43,7 +43,7 @@ AudioSettingsTab::AudioSettingsTab (Engine& e) : engine (e)
 
     applyButton.onClick = [this]
     {
-        if (onApplySettings) onApplySettings (collectSettings());
+        if (onApplySettings) onApplySettings (collectSettings (ProjectSettings()));
         refreshDeviceLists();
     };
     closeButton.onClick = [this]
@@ -60,11 +60,7 @@ AudioSettingsTab::AudioSettingsTab (Engine& e) : engine (e)
 void AudioSettingsTab::setStateFromSettings (const ProjectSettings& s)
 {
     stereoLink.setToggleState (s.stereoLinked, juce::dontSendNotification);
-    armNextAtEnd.setToggleState (s.armNextAtEnd, juce::dontSendNotification);
-    autoStart.setToggleState (s.autoStartNext, juce::dontSendNotification);
     preferAsio.setToggleState (s.preferAsio, juce::dontSendNotification);
-    liveSwitchConfirm.setToggleState (s.liveSwitchConfirm, juce::dontSendNotification);
-    fadeOnStop.setToggleState (s.fadeOnStop, juce::dontSendNotification);
 }
 
 juce::StringArray AudioSettingsTab::getDeviceNamesForCurrentType() const
@@ -198,9 +194,9 @@ void AudioSettingsTab::refreshDeviceLists()
     repaint();
 }
 
-ProjectSettings AudioSettingsTab::collectSettings() const
+ProjectSettings AudioSettingsTab::collectSettings (const ProjectSettings& base) const
 {
-    ProjectSettings s;
+    ProjectSettings s = base;
     s.audioDeviceType = driverBox.getItemText (juce::jmax (0, driverBox.getSelectedItemIndex()));
     s.outputDeviceName = deviceBox.getSelectedItemIndex() >= 0
                              && deviceBox.getSelectedItemIndex() < deviceNamesActual.size()
@@ -209,11 +205,7 @@ ProjectSettings AudioSettingsTab::collectSettings() const
     s.sampleRate = rateBox.getText().getDoubleValue();
     s.bufferSize = bufferBox.getText().getIntValue();
     s.stereoLinked = stereoLink.getToggleState();
-    s.armNextAtEnd = armNextAtEnd.getToggleState();
-    s.autoStartNext = autoStart.getToggleState();
     s.preferAsio = preferAsio.getToggleState();
-    s.liveSwitchConfirm = liveSwitchConfirm.getToggleState();
-    s.fadeOnStop = fadeOnStop.getToggleState();
     for (int i = 0; i < MAX_TRACKS; ++i)
     {
         if (i < (int) outputSelections.size())
@@ -260,11 +252,7 @@ void AudioSettingsTab::resized()
 
     area.removeFromTop (8);
     stereoLink.setBounds (area.removeFromTop (24));
-    armNextAtEnd.setBounds (area.removeFromTop (24));
-    autoStart.setBounds (area.removeFromTop (24));
     preferAsio.setBounds (area.removeFromTop (24));
-    liveSwitchConfirm.setBounds (area.removeFromTop (24));
-    fadeOnStop.setBounds (area.removeFromTop (24));
 
     auto buttons = area.removeFromBottom (34);
     closeButton.setBounds (buttons.removeFromRight (100));
@@ -490,33 +478,34 @@ void MidiSettingsTab::timerCallback()
 
 //==============================================================================
 SettingsWindow::SettingsWindow (Engine& e, const ProjectSettings& current,
-                                std::function<void (const ProjectSettings&)> onApply)
+                                std::function<void (const ProjectSettings&)> onApply,
+                                std::function<void (const ProjectSettings&)> onFeaturesChanged)
     : DocumentWindow ("Impostazioni", theme::background, DocumentWindow::closeButton)
 {
     working = current;
     auto tabs = new juce::TabbedComponent (juce::TabbedButtonBar::TabsAtTop);
     auto* audio = new AudioSettingsTab (e);
     audio->setStateFromSettings (current);
-    // Il tab Audio raccoglie un ProjectSettings nuovo: ripristina i campi
-    // MIDI out scritti dal tab MIDI, altrimenti verrebbero azzerati ad Applica.
-    audio->onApplySettings = [this, &e, cb = std::move (onApply)] (const ProjectSettings& s)
+    // Il tab Audio sovrascrive solo i suoi campi sulla copia di lavoro: MIDI
+    // out (tab MIDI), funzioni (tab Funzioni) e nomi traccia restano. Le
+    // mappature MIDI vivono nel motore (Impara/Cancella): rilette qui,
+    // altrimenti Applica le azzerava.
+    audio->onApplySettings = [this, audio, &e, cb = std::move (onApply)] (const ProjectSettings&)
     {
-        ProjectSettings merged = s;
-        merged.midiOutputId = working.midiOutputId;
-        merged.midiChannel = working.midiChannel;
-        // Anche mappature MIDI (MIDI learn) e nomi traccia non sono nel tab
-        // Audio: senza questo, "Applica" li azzerava (comandi MIDI persi).
+        ProjectSettings merged = audio->collectSettings (working);
         merged.midiMappings = e.getMidiMappings();
-        merged.trackNames = working.trackNames;
+        working = merged;
         if (cb) cb (merged);
     };
     auto* midi = new MidiSettingsTab (e, working);
+    auto* features = new FeaturesSettingsTab (working, std::move (onFeaturesChanged));
     tabs->setTabBarDepth (30);
     tabs->setColour (juce::TabbedComponent::backgroundColourId, theme::background);
     tabs->setColour (juce::TabbedButtonBar::tabTextColourId, theme::text);
     tabs->setColour (juce::TabbedButtonBar::frontTextColourId, theme::primary);
     tabs->addTab ("Audio", theme::background, audio, true);
     tabs->addTab ("MIDI", theme::background, midi, true);
+    tabs->addTab ("Funzioni", theme::background, features, true);
     tabs->setCurrentTabIndex (0);
     setContentOwned (tabs, true);
     setUsingNativeTitleBar (true);
@@ -529,5 +518,88 @@ void SettingsWindow::closeButtonPressed()
 {
     if (onClose) onClose();
     else setVisible (false);
+}
+
+//==============================================================================
+FeaturesSettingsTab::FeaturesSettingsTab (ProjectSettings& s,
+                                          std::function<void (const ProjectSettings&)> onChange)
+    : settings (s), onChanged (std::move (onChange))
+{
+    intro.setText ("Accendi o spegni le funzioni del programma. Le modifiche valgono subito "
+                   "e vengono salvate con il progetto.", juce::dontSendNotification);
+    intro.setColour (juce::Label::textColourId, theme::text);
+    intro.setFont (juce::FontOptions().withHeight (14.0f));
+    addAndMakeVisible (intro);
+
+    auto& f = settings.features;
+    addRow ("Prompter testi", "Finestra TESTI con il testo del brano, spostabile su un secondo monitor", f.prompter);
+    addRow ("Pedaliera MIDI (Ampero)", "Striscia pedali in basso e invio automatico di preset/pedali a ogni brano", f.pedalboard);
+    addRow ("Comandi da MIDI in ingresso", "Play/Stop/Brano succ./prec./Panic da pedali o controller MIDI mappati", f.midiControl);
+    addRow ("A fine brano arma il successivo", "Il brano successivo viene caricato e armato: parte solo con SPAZIO/PLAY", settings.armNextAtEnd);
+    addRow ("Avvio automatico del brano successivo (sconsigliato)", "LIVE: a fine brano parte da solo il successivo, gapless. Spento = ogni brano parte a mano", settings.autoStartNext);
+    addRow ("Doppia pressione per STOP in LIVE", "Protegge dalle pressioni accidentali durante il concerto", f.liveStopConfirm);
+    addRow ("Doppio clic per cambiare brano in LIVE", "Durante la riproduzione un clic sulla scaletta o le frecce cambiano brano solo se ripetuti entro 2 s", settings.liveSwitchConfirm);
+    addRow ("Dissolvenza su stop/pausa/panic", "Breve fade invece del taglio netto (anche al cambio brano)", settings.fadeOnStop);
+    addRow ("Loop A/B", "Tasti Imposta A / Imposta B / LOOP in modalita' PROVE", f.loopAB);
+    addRow ("Timeline del brano", "Forma d'onda con marker e testina cliccabile", f.timeline);
+    addRow ("Tasto PERFORMANCE", "Schermata a tutto schermo con pulsanti grandi per il palco", f.performanceMode);
+    addRow ("Tasto TEST AUDIO", "Tono di prova per verificare le uscite", f.testTone);
+    addRow ("Suggerimenti tasti", "Riga con le scorciatoie nella barra in basso", f.keyHints);
+
+    allOnButton.onClick = [this]
+    {
+        for (auto* v : values) *v = true;
+        syncToggles();
+        if (onChanged) onChanged (settings);
+    };
+    addAndMakeVisible (allOnButton);
+}
+
+void FeaturesSettingsTab::addRow (const juce::String& name, const juce::String& hintText, bool& value)
+{
+    Row r;
+    r.toggle = std::make_unique<juce::ToggleButton> (name);
+    r.toggle->setColour (juce::ToggleButton::textColourId, theme::text);
+    r.toggle->setColour (juce::ToggleButton::tickColourId, theme::primary);
+    r.toggle->setToggleState (value, juce::dontSendNotification);
+    r.toggle->onClick = [this, &value, t = r.toggle.get()]
+    {
+        value = t->getToggleState();
+        if (onChanged) onChanged (settings);
+    };
+    addAndMakeVisible (*r.toggle);
+
+    r.hint = std::make_unique<juce::Label> (name, hintText);
+    r.hint->setColour (juce::Label::textColourId, theme::textDim);
+    r.hint->setFont (juce::FontOptions().withHeight (12.5f));
+    addAndMakeVisible (*r.hint);
+
+    rows.push_back (std::move (r));
+    values.push_back (&value);
+}
+
+void FeaturesSettingsTab::syncToggles()
+{
+    for (size_t i = 0; i < rows.size(); ++i)
+        rows[i].toggle->setToggleState (*values[i], juce::dontSendNotification);
+}
+
+void FeaturesSettingsTab::paint (juce::Graphics& g)
+{
+    g.fillAll (theme::background);
+}
+
+void FeaturesSettingsTab::resized()
+{
+    auto area = getLocalBounds().reduced (12);
+    intro.setBounds (area.removeFromTop (24));
+    area.removeFromTop (6);
+    allOnButton.setBounds (area.removeFromBottom (34).removeFromRight (150));
+    for (auto& r : rows)
+    {
+        auto row = area.removeFromTop (34);
+        r.toggle->setBounds (row.removeFromTop (22));
+        r.hint->setBounds (row.withTrimmedLeft (26));
+    }
 }
 }

@@ -16,7 +16,9 @@ public:
     void refreshDeviceLists();
     void syncFromEngine();
     void setStateFromSettings (const ProjectSettings&);
-    ProjectSettings collectSettings() const;
+    // Parte dalle impostazioni attuali (base) e sovrascrive solo i campi di
+    // questa scheda: nomi traccia, mappature MIDI, funzioni... restano intatti.
+    ProjectSettings collectSettings (const ProjectSettings& base) const;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -36,11 +38,7 @@ private:
     std::vector<std::vector<std::pair<int, int>>> outputOptions;   // per traccia: (start,count)
     std::vector<std::pair<int, int>> outputSelections;
     juce::ToggleButton stereoLink { "Collega Backing L/R (stesso volume)" },
-                       armNextAtEnd { "A fine brano carica e arma il successivo (parte solo con PLAY)" },
-                       autoStart { "Live: avvia da solo il brano successivo, gapless (sconsigliato)" },
-                       preferAsio { "Preferisci ASIO: usa il driver dedicato della scheda (consigliato)" },
-                       liveSwitchConfirm { "Live: in riproduzione serve un doppio clic per cambiare brano" },
-                       fadeOnStop { "Dissolvenza breve su stop, pausa, panic e cambio brano" };
+                       preferAsio { "Preferisci ASIO: usa il driver dedicato della scheda (consigliato)" };
     juce::TextButton applyButton { "Applica" }, closeButton { "Chiudi" };
     bool updating = false;
 
@@ -85,11 +83,43 @@ private:
     JUCE_DECLARE_NON_COPYABLE (MidiSettingsTab)
 };
 
+// Scheda "Funzioni": ogni funzione opzionale si accende/spegne qui. Le
+// modifiche valgono subito (nessun Applica), cosi' si provano al volo.
+class FeaturesSettingsTab : public juce::Component
+{
+public:
+    FeaturesSettingsTab (ProjectSettings& s,
+                         std::function<void (const ProjectSettings&)> onChange);
+
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    struct Row
+    {
+        std::unique_ptr<juce::ToggleButton> toggle;
+        std::unique_ptr<juce::Label> hint;
+    };
+
+    ProjectSettings& settings;   // copia di lavoro della finestra
+    std::function<void (const ProjectSettings&)> onChanged;
+    juce::Label intro;
+    std::vector<Row> rows;
+    juce::TextButton allOnButton { "Accendi tutto" };
+
+    void addRow (const juce::String& name, const juce::String& hint, bool& value);
+    void syncToggles();
+    std::vector<bool*> values;
+
+    JUCE_DECLARE_NON_COPYABLE (FeaturesSettingsTab)
+};
+
 class SettingsWindow : public juce::DocumentWindow
 {
 public:
     SettingsWindow (Engine& e, const ProjectSettings& current,
-                    std::function<void (const ProjectSettings&)> onApply);
+                    std::function<void (const ProjectSettings&)> onApply,
+                    std::function<void (const ProjectSettings&)> onFeaturesChanged);
     void closeButtonPressed() override;
     std::function<void()> onClose;
 
