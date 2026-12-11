@@ -34,6 +34,6 @@ L'eseguibile è in `build/LivetrackDegiDigital_artefacts/Release/LivetrackDegiDi
 
 - 9 tracce indipendenti (costante `MAX_TRACKS`), nomi personalizzabili, routing per traccia su singolo canale, coppia (1-2, 3-4…) o gruppo 4 canali (1-2-3-4).
 - Tutti i brani della scaletta vengono precaricati prima dell'uso; i file audio sono decodificati interamente in RAM e passati al callback con swap atomico (`shared_ptr`): nessuna allocazione o I/O su disco nel real-time path.
-- Il cambio brano gapless avviene con doppio buffering (stage → commit atomico).
+- Il cambio brano gapless avviene sul thread audio: il brano successivo viene armato in anticipo (buffer già in RAM) e il motore passa al nuovo nello stesso blocco. Tutti i cambi di stato (commit, stop, panic, seek) passano dalla coda comandi del thread audio.
 - Il routing oltre 4 uscite richiede un dispositivo con i corrispondenti canali fisici; si configura per traccia nelle impostazioni.
 - Per creare un installer serve NSIS o WiX Toolset; la versione corrente è distribuita come applicazione portable.

@@ -1,0 +1,53 @@
+# Compila l'eseguibile Windows e lo pubblica come artifact scaricabile
+# dalla pagina "Actions" (o dai check della PR).
+name: Build Windows
+
+on:
+  push:
+    branches: [ main, 'claude/**' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JUCE 8.0.9
+        run: git clone --branch 8.0.9 --depth 1 https://github.com/juce-framework/JUCE.git external/JUCE
+
+      # ASIO SDK di Steinberg (licenza GPLv3 dal 2025). Se il download non
+      # riesce si compila comunque, con il solo Windows Audio (WASAPI).
+      - name: ASIO SDK
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://www.steinberg.net/asiosdk" -OutFile asiosdk.zip
+          Expand-Archive asiosdk.zip -DestinationPath asiotmp
+          $h = Get-ChildItem asiotmp -Recurse -Filter asiosys.h | Select-Object -First 1
+          $root = $h.Directory.Parent.FullName
+          New-Item -ItemType Directory -Force external | Out-Null
+          Move-Item $root external/asiosdk
+          Test-Path external/asiosdk/common/asiosys.h
+
+      - name: Configura
+        run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+
+      - name: Compila
+        run: cmake --build build --config Release --target LivetrackDegiDigital --parallel
+
+      - name: Nota ASIO
+        shell: pwsh
+        run: |
+          $asio = if (Test-Path external/asiosdk/common/asiosys.h) { "ASIO: SI" } else { "ASIO: NO (solo Windows Audio)" }
+          Set-Content build/LivetrackDegiDigital_artefacts/Release/LEGGIMI.txt "Livetrack Degi Digital - build di prova $env:GITHUB_SHA`r`n$asio"
+          Write-Host $asio
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LivetrackDegiDigital-Windows
+          path: |
+            build/LivetrackDegiDigital_artefacts/Release/LivetrackDegiDigital.exe
+            build/LivetrackDegiDigital_artefacts/Release/LEGGIMI.txt
+          retention-days: 30

@@ -134,11 +134,30 @@ void SongEditorContent::generateClickForTrack (int trackIndex)
     ClickGenerator::Config cfg;
     cfg.bpm = juce::jlimit (20.0, 300.0, bpmEditor.getText().getDoubleValue());
     cfg.sampleRate = deviceSampleRate > 0 ? deviceSampleRate : 48000.0;
-    cfg.numBars = 400;
+    // Metrica del brano: prima il click era sempre in 4/4.
+    cfg.beatsPerBar = juce::jlimit (1, 32, song.timeSigNumerator);
+
+    // Durata = traccia più lunga già assegnata al brano (esclusa questa).
+    // Prima il click era sempre di 400 misure: il brano durava 13+ minuti
+    // e in live il passaggio automatico al successivo non scattava.
+    {
+        juce::AudioFormatManager afm;
+        afm.registerBasicFormats();
+        double longest = 0.0;
+        for (int i = 0; i < (int) song.filePaths.size(); ++i)
+        {
+            if (i == trackIndex || song.filePaths[(size_t) i].isEmpty()) continue;
+            std::unique_ptr<juce::AudioFormatReader> r (afm.createReaderFor (juce::File (song.filePaths[(size_t) i])));
+            if (r != nullptr && r->sampleRate > 0)
+                longest = juce::jmax (longest, (double) r->lengthInSamples / r->sampleRate);
+        }
+        cfg.lengthSeconds = longest;
+        cfg.numBars = 400;   // usato solo se il brano non ha ancora altre tracce
+    }
 
     auto target = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                       .getChildFile ("DEGI Digital Click")
-                      .getChildFile ("click_" + juce::String ((int) cfg.bpm) + "bpm.wav");
+                      .getChildFile (ClickGenerator::makeFileName (cfg));
     target.getParentDirectory().createDirectory();
 
     juce::String error;

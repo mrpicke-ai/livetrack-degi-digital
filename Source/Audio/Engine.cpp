@@ -389,6 +389,9 @@ std::shared_ptr<Engine::SongBuffers> Engine::decodeSongBuffers (const Song& song
         error = "busy";
         return {};
     }
+    // Rilascio garantito del flag anche in caso di eccezione (es. memoria
+    // esaurita su un file enorme): altrimenti ogni caricamento resterebbe "busy".
+    struct BusyReset { std::atomic<bool>& f; ~BusyReset() { f = false; } } busyReset { stagingBusy };
 
     auto buffers = std::make_shared<SongBuffers>();
     buffers->sampleRate = (int) deviceSampleRate;
@@ -418,7 +421,6 @@ std::shared_ptr<Engine::SongBuffers> Engine::decodeSongBuffers (const Song& song
         if (buffers->loaded[(size_t) i])
             len = juce::jmax (len, (int64_t) buffers->buf[(size_t) i].getNumSamples());
 
-    stagingBusy = false;
     if (len == 0)
     {
         if (error.isEmpty()) error = "Nessun file audio valido nel brano.";
@@ -464,29 +466,44 @@ bool Engine::stageSong (const Song& song, juce::String& error, int index)
 {
     auto buffers = decodeSongBuffers (song, error);
     if (! buffers) return false;
+    const juce::ScopedLock sl (stagedLock);
     stagedSongCopy = song;
     stagedBuffers = std::move (buffers);
     stagedIndex.store (index, std::memory_order_release);
     return true;
 }
 
+void Engine::retire (std::shared_ptr<void> obj)
+{
+    if (obj == nullptr) return;
+    // Il thread audio può usare l'oggetto fino alla fine del callback che
+    // elabora il comando appena accodato: aspetta 2 callback completi.
+    retired.push_back ({ std::move (obj), callbackCounter.load() + 2 });
+    releaseRetiredBuffers();
+}
+
+void Engine::releaseRetiredBuffers()
+{
+    const auto done = callbackCounter.load();
+    retired.erase (std::remove_if (retired.begin(), retired.end(),
+                                   [done] (const Retired& r) { return done >= r.afterCallback; }),
+                   retired.end());
+}
+
 bool Engine::commitBuffers (const Song& song, std::shared_ptr<SongBuffers> buffers,
                             bool keepTransport)
 {
     if (! buffers) return false;
-    // Rilascio posticipato: i buffer del brano precedente restano vivi fino
-    // al PROSSIMO commit/unload, così il callback audio in volo non tocca
-    // memoria già liberata (un callback dura ms, i commit sono distanti).
-    retiringBuffers = currentBuffers;
+    // Lo scambio avviene sul thread audio (comando swapSong): posizione e
+    // stato di play cambiano insieme al puntatore, mai dal thread GUI.
+    disarmNextSong();
+    autoAdvancedFlag = false;
+    retire (std::move (currentBuffers));
     currentBuffers = std::move (buffers);
-    currentBuffersPtr.store (currentBuffers.get(), std::memory_order_release);
     loadedSong = song;
     songLength = currentBuffers->length;
     loopEnabled = false;
-    position = 0;
-    paused = false;
-    playing = keepTransport;
-    if (keepTransport) panicSilence = false;
+    pushCommand ({ Command::swapSong, keepTransport ? 1 : 0, currentBuffers.get(), nullptr });
     return true;
 }
 
@@ -499,42 +516,107 @@ bool Engine::commitPreloadedSong (const Song& song, bool keepTransport)
         if (it == preloadedSongs.end()) return false;
         buffers = it->second;
     }
-    stagedBuffers.reset();
-    stagedIndex.store (-2, std::memory_order_release);
+    discardStagedSong();
     return commitBuffers (song, std::move (buffers), keepTransport);
 }
 
 bool Engine::commitStagedSong (bool keepTransport, int expectedIndex)
 {
-    const int si = stagedIndex.load (std::memory_order_acquire);
-    if (! stagedBuffers || si == -2) return false;
-    if (expectedIndex >= 0 && si >= 0 && si != expectedIndex)
+    Song song;
+    std::shared_ptr<SongBuffers> buffers;
     {
-        // I buffer staged non sono il brano atteso (un caricamento manuale
-        // ha sovrascritto la precache): scartali senza toccare il trasporto.
+        const juce::ScopedLock sl (stagedLock);
+        const int si = stagedIndex.load (std::memory_order_acquire);
+        if (! stagedBuffers || si == -2) return false;
+        const bool mismatch = expectedIndex >= 0 && si >= 0 && si != expectedIndex;
+        if (! mismatch)
+        {
+            song = stagedSongCopy;
+            buffers = stagedBuffers;
+        }
+        // In caso di indice diverso (un caricamento manuale ha sovrascritto
+        // la precache) i buffer staged vengono scartati senza toccare il trasporto.
         stagedBuffers.reset();
         stagedIndex.store (-2, std::memory_order_release);
-        return false;
+        if (mismatch) return false;
     }
-    const auto song = stagedSongCopy;
-    auto buffers = stagedBuffers;
-    stagedBuffers.reset();
-    stagedIndex.store (-2, std::memory_order_release);
     return commitBuffers (song, std::move (buffers), keepTransport);
 }
 
 void Engine::unloadSong()
 {
-    retiringBuffers = currentBuffers;   // rilascio posticipato (vedi commit)
+    disarmNextSong();
+    autoAdvancedFlag = false;
+    retire (std::move (currentBuffers));
     currentBuffers.reset();
-    currentBuffersPtr.store (nullptr, std::memory_order_release);
-    stagedBuffers.reset();
-    stagedIndex.store (-2, std::memory_order_release);
+    discardStagedSong();
     songLength = 0;
-    position = 0;
-    playing = false;
-    paused = false;
     loadedSong = Song();
+    pushCommand ({ Command::swapSong, 0, nullptr, nullptr });
+}
+
+bool Engine::armNextSong (const Song& song, int index)
+{
+    std::shared_ptr<SongBuffers> buffers;
+    {
+        juce::ScopedLock sl (preloadedSongsLock);
+        const auto it = preloadedSongs.find (songCacheKey (song));
+        if (it != preloadedSongs.end()) buffers = it->second;
+    }
+    if (buffers == nullptr)
+    {
+        const juce::ScopedLock sl (stagedLock);
+        if (stagedBuffers != nullptr && stagedIndex.load() == index)
+        {
+            buffers = stagedBuffers;
+            stagedBuffers.reset();
+            stagedIndex.store (-2, std::memory_order_release);
+        }
+    }
+    if (buffers == nullptr) return false;
+
+    disarmNextSong();
+    auto mixer = std::make_shared<MixerSnapshot>();
+    mixer->gains = song.gains;
+    mixer->mutes = song.mutes;
+    mixer->solos = song.solos;
+    nextBuffers = std::move (buffers);
+    nextMixer = std::move (mixer);
+    nextSong = song;
+    nextIndex = index;
+    pushCommand ({ Command::armNext, 0, nextBuffers.get(), nextMixer.get() });
+    return true;
+}
+
+void Engine::disarmNextSong()
+{
+    if (nextBuffers == nullptr && nextIndex < 0) return;
+    pushCommand ({ Command::armNext, 0, nullptr, nullptr });
+    retire (std::move (nextBuffers));
+    retire (std::move (nextMixer));
+    nextBuffers.reset();
+    nextMixer.reset();
+    nextSong = Song();
+    nextIndex = -1;
+}
+
+bool Engine::consumeAutoAdvance (int& index)
+{
+    if (! autoAdvancedFlag.exchange (false)) return false;
+    if (nextBuffers == nullptr || audioPlayingPtr.load (std::memory_order_acquire) != nextBuffers.get())
+        return false;   // nel frattempo la GUI ha caricato un altro brano
+
+    retire (std::move (currentBuffers));
+    currentBuffers = std::move (nextBuffers);
+    retire (std::move (nextMixer));
+    nextBuffers.reset();
+    nextMixer.reset();
+    loadedSong = nextSong;
+    nextSong = Song();
+    songLength = currentBuffers->length;
+    index = nextIndex;
+    nextIndex = -1;
+    return true;
 }
 
 bool Engine::consumeSongEndedFlag()
@@ -545,12 +627,23 @@ bool Engine::consumeSongEndedFlag()
 //==============================================================================
 bool Engine::pushCommand (Command c)
 {
+    const juce::SpinLock::ScopedLockType sl (commandWriteLock);
     auto w = commandWrite.load (std::memory_order_relaxed);
     auto next = (w + 1) % COMMAND_QUEUE_SIZE;
     if (next == commandRead.load (std::memory_order_acquire)) return false; // piena: ignora
     commandQueue[w] = c;
     commandWrite.store (next, std::memory_order_release);
     return true;
+}
+
+void Engine::beginFadeOut()
+{
+    // Sfuma il materiale in corso nel prossimo blocco, dalla posizione attuale.
+    if (fadeEnabled.load() && playing.load() && ! paused.load() && audioBufs != nullptr)
+    {
+        fadeBufs = audioBufs;
+        fadePos = position.load (std::memory_order_relaxed);
+    }
 }
 
 void Engine::processCommands()
@@ -565,27 +658,50 @@ void Engine::processCommands()
         switch (c.type)
         {
             case Command::play:
-                if (currentBuffers != nullptr)
+                if (audioBufs != nullptr)
                 {
-                    if (position.load() >= songLength) position = 0;
+                    if (position.load() >= audioBufs->length) position = 0;
                     panicSilence = false;
-                    fadeOutRemaining = 0;
+                    pendingPanicSilence = false;
+                    fadeBufs = nullptr;
                     playing = true;
                     paused = false;
                 }
                 break;
             case Command::pause:
-                if (playing) { playing = false; paused = true; fadeOutRemaining = fadeOutLength; }
+                if (playing) { beginFadeOut(); playing = false; paused = true; }
                 break;
             case Command::stop:
-                playing = false; paused = false; position = 0; fadeOutRemaining = fadeOutLength;
+                beginFadeOut();
+                playing = false; paused = false; position = 0;
                 break;
             case Command::panicCmd:
-                playing = false; paused = false; position = 0; fadeOutRemaining = fadeOutLength;
-                pendingPanicSilence = true;
+                beginFadeOut();
+                playing = false; paused = false; position = 0;
+                if (fadeBufs != nullptr) pendingPanicSilence = true;
+                else panicSilence = true;
                 break;
             case Command::seekTo:
-                position = c.value;
+                if (audioBufs != nullptr)
+                    position = juce::jlimit<int64_t> (0, juce::jmax<int64_t> (0, audioBufs->length - 1), c.value);
+                else
+                    position = 0;
+                break;
+            case Command::swapSong:
+                beginFadeOut();
+                audioBufs = c.bufs;
+                audioNextBufs = nullptr;
+                audioNextMixer = nullptr;
+                audioPlayingPtr.store (audioBufs, std::memory_order_release);
+                position = 0;
+                paused = false;
+                loopEnabled = false;
+                playing = c.value != 0 && audioBufs != nullptr;
+                if (playing) { panicSilence = false; pendingPanicSilence = false; }
+                break;
+            case Command::armNext:
+                audioNextBufs = c.bufs;
+                audioNextMixer = c.mixer;
                 break;
         }
     }
@@ -600,7 +716,6 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     outputChannelNames = device->getOutputChannelNames();
     deviceOpen = true;
     deviceLostFlag = false;
-    fadeOutLength = juce::jmax (16, currentBufferSize / 4);
     lastCallbackMs = 0.0;
 
     // Avvisa l'UI: canali/sample rate possono essere cambiati.
@@ -658,25 +773,61 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int,
     renderBlock (outputChannelData, numOut, numSamples);
 }
 
+void Engine::renderSegment (float* const* out, int numOut, int offset, int count,
+                            const SongBuffers& b, int64_t pos,
+                            const float* gStart, const float* gStep,
+                            float mStart, float mStep, float* peaks)
+{
+    for (int i = 0; i < numActiveTracks; ++i)
+    {
+        if (! b.loaded[(size_t) i]) continue;
+        const int startCh = tracks[(size_t) i].outputStart.load();
+        const int reqCount = tracks[(size_t) i].outputCount.load();
+        if (startCh < 0 || startCh >= numOut || reqCount <= 0) continue;
+        const int destCount = juce::jmin (reqCount, numOut - startCh, 4);
+
+        const auto& src = b.buf[(size_t) i];
+        const int64_t srcLen = src.getNumSamples();
+        const int srcNumCh = src.getNumChannels();
+        if (srcNumCh <= 0) continue;
+        float* dst[4] = {};
+        const float* srcCh[4] = {};
+        for (int d = 0; d < destCount; ++d)
+        {
+            dst[d] = out[startCh + d];
+            srcCh[d] = src.getReadPointer (d % srcNumCh);
+        }
+
+        float peak = peaks[i];
+        for (int k = 0; k < count; ++k)
+        {
+            const int s = offset + k;
+            const int64_t idx = pos + k;
+            const float g = (gStart[i] + gStep[i] * (float) s) * (mStart + mStep * (float) s);
+            for (int d = 0; d < destCount; ++d)
+            {
+                if (dst[d] == nullptr) continue;
+                const float v = idx < srcLen ? srcCh[d][idx] * g : 0.0f;
+                dst[d][s] += v;
+                peak = juce::jmax (peak, std::abs (v));
+            }
+        }
+        peaks[i] = peak;
+    }
+}
+
 void Engine::renderBlock (float* const* out, int numOut, int n)
 {
     processCommands();
 
-    // Puntatore grezzo atomico: nessuna copia di shared_ptr sul thread audio.
-    SongBuffers* bufs = currentBuffersPtr.load (std::memory_order_acquire);
-    const bool active = playing.load() && ! paused.load() && bufs != nullptr;
-    const bool fadeOut = ! active && fadeOutRemaining > 0;
-
-    if (active && diagRenderNumOut.load (std::memory_order_relaxed) == -1)
+    if (playing.load() && audioBufs != nullptr
+        && diagRenderNumOut.load (std::memory_order_relaxed) == -1)
     {
         diagRenderNumOut.store (numOut);
         diagRenderActiveTracks.store (numActiveTracks);
-        diagRenderPtr.store (bufs != nullptr ? 1 : 0);
-        if (bufs != nullptr)
-        {
-            diagRenderLoaded0.store (bufs->loaded[0] ? 1 : 0);
-            diagRenderStartCh.store (tracks[0].outputStart.load());
-        }
+        diagRenderPtr.store (1);
+        diagRenderLoaded0.store (audioBufs->loaded[0] ? 1 : 0);
+        diagRenderStartCh.store (tracks[0].outputStart.load());
     }
 
     for (int c = 0; c < numOut; ++c)
@@ -699,93 +850,117 @@ void Engine::renderBlock (float* const* out, int numOut, int n)
         masterLevel.store (0.22f);
         for (int c = 0; c < MAX_TRACKS; ++c)
             outputLevel[(size_t) c].store (c < numOut ? 0.22f : 0.0f);
+        ++callbackCounter;
         return;
     }
 
-    if (! active && ! fadeOut)
+    const bool active = playing.load() && ! paused.load() && audioBufs != nullptr;
+    const bool fading = fadeBufs != nullptr;
+
+    if (! active && ! fading)
     {
         for (int i = 0; i < numActiveTracks; ++i) trackLevel[i].store (0.0f);
         masterLevel.store (0.0f);
         for (int c = 0; c < MAX_TRACKS; ++c) outputLevel[(size_t) c].store (0.0f);
+        // Da fermo il master riparte da zero: la ripartenza sfuma in un blocco.
+        audioThreadMasterGain = fadeEnabled.load() ? 0.0f : masterGain.load();
+        ++callbackCounter;
         return;
     }
 
-    const int64_t pos = position.load (std::memory_order_relaxed);
+    float peaks[MAX_TRACKS] = {};
+    float gStart[MAX_TRACKS] = {}, gStep[MAX_TRACKS] = {}, gTarget[MAX_TRACKS] = {};
 
-    bool anySolo = false;
-    for (int i = 0; i < numActiveTracks; ++i)
-        if (tracks[(size_t) i].soloed.load()) anySolo = true;
-
-    const float mTarget = panicSilence || fadeOut ? 0.0f : masterGain.load();
-    const float mStart = audioThreadMasterGain;
-    const float mStep = (mTarget - mStart) / (float) n;
-
-    for (int i = 0; i < numActiveTracks; ++i)
+    // 1) Dissolvenza del materiale precedente (stop/pausa/panic/cambio brano):
+    //    rampa del master a zero sull'intero blocco, dalla posizione in cui
+    //    si trovava la testina (non dall'inizio del brano).
+    if (fading)
     {
-        if (! bufs->loaded[(size_t) i]) continue;
-        const int startCh = tracks[(size_t) i].outputStart.load();
-        const int reqCount = tracks[(size_t) i].outputCount.load();
-        if (startCh < 0 || startCh >= numOut || reqCount <= 0) continue;
-        const int destCount = juce::jmin (reqCount, numOut - startCh, 4);
-
-        const auto& src = bufs->buf[(size_t) i];
-        const int srcLen = src.getNumSamples();
-        const int srcNumCh = src.getNumChannels();
-        float* dst[4] = {};
-        const float* srcCh[4] = {};
-        for (int d = 0; d < destCount; ++d)
-        {
-            dst[d] = out[startCh + d];
-            srcCh[d] = src.getReadPointer (d % srcNumCh);
-        }
-
-        float t = tracks[(size_t) i].gain.load();
-        if (fadeOut || panicSilence) t = 0.0f;
-        else if (tracks[(size_t) i].muted.load() || (anySolo && ! tracks[(size_t) i].soloed.load())) t = 0.0f;
-
-        const float gStart = audioThreadGain[i];
-        const float gStep = (t - gStart) / (float) n;
-
-        float peak = 0.0f;
-        int64_t idx = pos;
-        for (int s = 0; s < n; ++s, ++idx)
-        {
-            const float g = (gStart + gStep * (float) s) * (mStart + mStep * (float) s);
-            for (int d = 0; d < destCount; ++d)
-            {
-                const float v = idx < srcLen ? srcCh[d][idx] : 0.0f;
-                dst[d][s] += v * g;
-                peak = juce::jmax (peak, std::abs (v * g));
-            }
-        }
-        audioThreadGain[i] = t;
-        trackLevel[i].store (peak);
-    }
-    audioThreadMasterGain = mTarget;
-
-    // Avanzamento posizione esclusivamente campione-per-campione.
-    if (active)
-    {
-        int64_t newPos = pos + n;
-        if (loopEnabled.load() && loopEnd.load() > loopStart.load() && newPos >= loopEnd.load())
-        {
-            const int64_t span = loopEnd.load() - loopStart.load();
-            newPos = loopStart.load() + (newPos - loopStart.load()) % span;
-        }
-        else if (songLength > 0 && newPos >= songLength)
-        {
-            playing = false;
-            paused = false;
-            songEndedFlag = true;
-            newPos = songLength;
-        }
-        position.store (newPos, std::memory_order_relaxed);
-    }
-    else if (fadeOut)
-    {
-        fadeOutRemaining = 0;
+        const float mStart = audioThreadMasterGain;
+        renderSegment (out, numOut, 0, n, *fadeBufs, fadePos, audioThreadGain, gStep,
+                       mStart, -mStart / (float) n, peaks);
+        fadeBufs = nullptr;
+        audioThreadMasterGain = 0.0f;   // il nuovo materiale entra sfumando
         if (pendingPanicSilence) { panicSilence = true; pendingPanicSilence = false; }
     }
+
+    // 2) Riproduzione: segmenti sample-accurate (fine brano, loop, gapless).
+    if (active)
+    {
+        bool anySolo = false;
+        for (int i = 0; i < numActiveTracks; ++i)
+            if (tracks[(size_t) i].soloed.load()) anySolo = true;
+        for (int i = 0; i < numActiveTracks; ++i)
+        {
+            float t = tracks[(size_t) i].gain.load();
+            if (tracks[(size_t) i].muted.load() || (anySolo && ! tracks[(size_t) i].soloed.load())) t = 0.0f;
+            gTarget[i] = t;
+            gStart[i] = fadeEnabled.load() ? audioThreadGain[i] : t;
+            gStep[i] = (t - gStart[i]) / (float) n;
+        }
+        const float mTarget = panicSilence ? 0.0f : masterGain.load();
+        const float mStart = fadeEnabled.load() ? audioThreadMasterGain : mTarget;
+        const float mStep = (mTarget - mStart) / (float) n;
+
+        int offset = 0;
+        int guard = 0;
+        while (offset < n && playing.load() && audioBufs != nullptr && ++guard < 64)
+        {
+            SongBuffers& b = *audioBufs;
+            int64_t pos = position.load (std::memory_order_relaxed);
+            const int64_t lStart = loopStart.load(), lEnd = juce::jmin (loopEnd.load(), b.length);
+            const bool looping = loopEnabled.load() && lEnd > lStart && pos < lEnd;
+            const int64_t limit = looping ? lEnd : b.length;
+
+            const int count = (int) juce::jlimit<int64_t> (0, (int64_t) (n - offset), limit - pos);
+            if (count > 0)
+            {
+                renderSegment (out, numOut, offset, count, b, pos, gStart, gStep, mStart, mStep, peaks);
+                pos += count;
+                offset += count;
+            }
+
+            if (pos >= limit)
+            {
+                if (looping)
+                {
+                    position.store (lStart, std::memory_order_relaxed);
+                    continue;
+                }
+                if (audioNextBufs != nullptr && autoStartNext.load() && liveMode.load())
+                {
+                    // Gapless: il brano successivo parte nello stesso blocco.
+                    audioBufs = audioNextBufs;
+                    audioNextBufs = nullptr;
+                    if (audioNextMixer != nullptr)
+                    {
+                        for (int i = 0; i < MAX_TRACKS; ++i)
+                        {
+                            tracks[(size_t) i].gain = audioNextMixer->gains[(size_t) i];
+                            tracks[(size_t) i].muted = audioNextMixer->mutes[(size_t) i];
+                            tracks[(size_t) i].soloed = audioNextMixer->solos[(size_t) i];
+                        }
+                        audioNextMixer = nullptr;
+                    }
+                    audioPlayingPtr.store (audioBufs, std::memory_order_release);
+                    position.store (0, std::memory_order_relaxed);
+                    autoAdvancedFlag = true;
+                    continue;
+                }
+                playing = false;
+                paused = false;
+                songEndedFlag = true;
+                position.store (b.length, std::memory_order_relaxed);
+                break;
+            }
+            position.store (pos, std::memory_order_relaxed);
+        }
+
+        for (int i = 0; i < numActiveTracks; ++i) audioThreadGain[i] = gTarget[i];
+        audioThreadMasterGain = mTarget;
+    }
+
+    for (int i = 0; i < numActiveTracks; ++i) trackLevel[i].store (peaks[i]);
 
     // Meter master + meter per canale fisico.
     float mPeak = 0.0f;
@@ -793,13 +968,15 @@ void Engine::renderBlock (float* const* out, int numOut, int n)
     {
         float chPeak = 0.0f;
         if (out[c] != nullptr)
-            for (int s = 0; s < n; ++s)
-                chPeak = juce::jmax (chPeak, std::abs (out[c][s]));
+            chPeak = juce::FloatVectorOperations::findMaximum (out[c], n);
+        if (out[c] != nullptr)
+            chPeak = juce::jmax (chPeak, -juce::FloatVectorOperations::findMinimum (out[c], n));
         mPeak = juce::jmax (mPeak, chPeak);
         if (c < MAX_TRACKS) outputLevel[(size_t) c].store (chPeak);
     }
     for (int c = numOut; c < MAX_TRACKS; ++c) outputLevel[(size_t) c].store (0.0f);
     masterLevel.store (mPeak);
+    ++callbackCounter;
 }
 
 //==============================================================================

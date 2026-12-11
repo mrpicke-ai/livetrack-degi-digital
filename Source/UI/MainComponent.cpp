@@ -139,8 +139,10 @@ MainComponent::MainComponent (Engine& e)
         m.addItem ("Impostazioni…", [this]
         {
             settingsWindow = std::make_unique<SettingsWindow> (engine, project.settings,
-                [this] (const ProjectSettings& s)
+                [this] (const ProjectSettings& applied)
                 {
+                    auto s = applied;
+                    s.trackNames = project.settings.trackNames;   // gestiti dalle strip
                     applySettingsToEngine (s);
                     project.settings = s;
                     collectSettingsFromEngine();
@@ -196,7 +198,10 @@ MainComponent::MainComponent (Engine& e)
 
     //==========================================================================
     // Scaletta verticale a sinistra
-    setlistPanel.onSongSelected = [this] (int i) { loadSongAtIndex (i, false); };
+    setlistPanel.onSongSelected = [this] (int i)
+    {
+        if (confirmLiveSwitch (i)) loadSongAtIndex (i, false);
+    };
     setlistPanel.onMenu = [this] (int i) { showSongContextMenu (i); };
     setlistPanel.onAdd = [this] { addSong(); };
     setlistPanel.onReorder = [this] (int from, int to) { reorderSong (from, to); };
@@ -382,6 +387,9 @@ void MainComponent::refreshSetlistUI()
 void MainComponent::rebuildSongSlots()
 {
     setlistPanel.rebuild (currentSetlist().songs, currentSongIndex);
+    // Scaletta o brano corrente cambiati: il brano armato per il gapless
+    // potrebbe non essere più il successivo.
+    refreshArmedNext();
 }
 
 //==========================================================================
@@ -677,8 +685,10 @@ void MainComponent::loadSongAtIndex (int index, bool autoStart)
                         break;
                 }
                 juce::MessageManager::callAsync (
-                    [this, ok, error, index, autoStart]
-                    { onSongStaged (ok, error, index, autoStart); });
+                    [safe = juce::Component::SafePointer<MainComponent> (this), ok, error, index, autoStart]
+                    {
+                        if (safe != nullptr) safe->onSongStaged (ok, error, index, autoStart);
+                    });
                 return juce::ThreadPoolJob::jobHasFinished;
             }));
 }
@@ -701,6 +711,14 @@ void MainComponent::onSongStaged (bool ok, const juce::String& error, int songIn
         juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::InfoIcon,
                                                 "Avvisi sui file", error);
 
+    if (! juce::isPositiveAndBelow (songIndex, (int) currentSetlist().songs.size()))
+    {
+        // La scaletta è cambiata durante il caricamento (brano eliminato).
+        engine.discardStagedSong();
+        currentSongIndex = -1;
+        rebuildSongSlots();
+        return;
+    }
     auto& song = currentSetlist().songs[(size_t) songIndex];
 
     // Mixer del brano sul motore (thread-safe), poi swap atomico dei buffer.
@@ -709,14 +727,7 @@ void MainComponent::onSongStaged (bool ok, const juce::String& error, int songIn
         engine.commitStagedSong (autoStart, songIndex);
     if (! autoStart) armed = true;
 
-    applyTrackNamesFromSong (song);
-
-    // Mini-waveform dei file nelle strip
-    for (int i = 0; i < engine.getNumActiveTracks(); ++i)
-        strips[(size_t) i]->setTrackFile (song.filePaths[(size_t) i]);
-
-    // Timeline overview: mixdown + marker
-    buildMixdownOverview (song);
+    showSongInUI (song);
 
     loopA = -1; loopB = -1;
     loopToggle.setToggleState (false, juce::dontSendNotification);
@@ -725,25 +736,6 @@ void MainComponent::onSongStaged (bool ok, const juce::String& error, int songIn
     masterClip = false;
     for (auto& c : clipLatched) c = false;
     updateOverviewOverlays();
-
-    songTitle.setText (song.title.toUpperCase(), juce::dontSendNotification);
-    songInfo.setText (song.artist + "   -   " + juce::String (song.bpm, 1) + " BPM"
-                          + (song.notes.isNotEmpty() ? "   -   " + song.notes : juce::String()),
-                      juce::dontSendNotification);
-
-    // Sync strip mixer (gain/mute/solo del brano; il routing resta globale).
-    // dontSendNotification: niente write-back/autosave ridondanti a ogni load.
-    for (int i = 0; i < (int) strips.size() && i < engine.getNumActiveTracks(); ++i)
-    {
-        strips[(size_t) i]->setGainValue (song.gains[(size_t) i], juce::dontSendNotification);
-        strips[(size_t) i]->setMuteState (song.mutes[(size_t) i], juce::dontSendNotification);
-        strips[(size_t) i]->setSoloState (song.solos[(size_t) i], juce::dontSendNotification);
-    }
-
-    // Pedaliera MIDI: aggiorna la striscia e invia PC + CC alla Ampero,
-    // cosi' la pedaliera si porta da sola sul preset del brano armato.
-    amperoStrip.setMidiChannel (project.settings.midiChannel);
-    amperoStrip.loadSong (song, true);
 
     rebuildSongSlots();
     updateTransportButtons();
@@ -771,6 +763,98 @@ void MainComponent::applyTrackNamesFromSong (const Song& song)
         engine.setTrackName (i, n);
         if (i < (int) strips.size()) strips[(size_t) i]->setName (n);
     }
+}
+
+void MainComponent::syncStripsToSong (const Song& song)
+{
+    // Sync strip mixer (gain/mute/solo del brano; il routing resta globale).
+    // dontSendNotification: niente write-back/autosave ridondanti a ogni load.
+    for (int i = 0; i < (int) strips.size() && i < engine.getNumActiveTracks(); ++i)
+    {
+        strips[(size_t) i]->setGainValue (song.gains[(size_t) i], juce::dontSendNotification);
+        strips[(size_t) i]->setMuteState (song.mutes[(size_t) i], juce::dontSendNotification);
+        strips[(size_t) i]->setSoloState (song.solos[(size_t) i], juce::dontSendNotification);
+        strips[(size_t) i]->setTrackFile (song.filePaths[(size_t) i]);
+    }
+}
+
+void MainComponent::showSongInUI (const Song& song)
+{
+    applyTrackNamesFromSong (song);
+    // Strip (mini-waveform + fader): senza il sync le strip restavano ai
+    // valori del brano precedente e, appena toccavi un fader, il valore
+    // vecchio veniva salvato nel brano nuovo.
+    syncStripsToSong (song);
+    // Timeline overview: mixdown + marker
+    buildMixdownOverview (song);
+
+    songTitle.setText (song.title.toUpperCase(), juce::dontSendNotification);
+    songInfo.setText (song.artist + "   -   " + juce::String (song.bpm, 1) + " BPM"
+                          + (song.notes.isNotEmpty() ? "   -   " + song.notes : juce::String()),
+                      juce::dontSendNotification);
+
+    // Pedaliera MIDI: aggiorna la striscia e invia PC + CC alla Ampero,
+    // cosi' la pedaliera si porta da sola sul preset del brano.
+    amperoStrip.setMidiChannel (project.settings.midiChannel);
+    amperoStrip.loadSong (song, true);
+}
+
+void MainComponent::refreshArmedNext()
+{
+    const auto& songs = currentSetlist().songs;
+    const int ni = currentSongIndex + 1;
+    const bool wanted = engine.isLiveMode() && engine.getAutoStartNext() && engine.hasSong()
+                        && currentSongIndex >= 0 && juce::isPositiveAndBelow (ni, (int) songs.size());
+    if (! wanted)
+    {
+        engine.disarmNextSong();
+        return;
+    }
+    const auto& next = songs[(size_t) ni];
+    if (engine.isNextArmed (next, ni)) return;
+    // Non ancora in RAM: la precache lo armerà appena pronto.
+    if (! engine.armNextSong (next, ni)) engine.disarmNextSong();
+}
+
+void MainComponent::onAutoAdvanced (int index)
+{
+    // Il motore è già passato al brano successivo (gapless sul thread audio):
+    // qui si aggiorna solo l'interfaccia.
+    auto& songs = currentSetlist().songs;
+    if (! juce::isPositiveAndBelow (index, (int) songs.size())) return;
+    currentSongIndex = index;
+    armed = false;
+    stagedSongIndex = -1;
+    const auto& song = songs[(size_t) index];
+    showSongInUI (song);
+    loopA = -1; loopB = -1;
+    masterClip = false;
+    for (auto& c : clipLatched) c = false;
+    updateOverviewOverlays();
+    rebuildSongSlots();
+    precacheNextSong();
+    updateTransportButtons();
+}
+
+bool MainComponent::confirmLiveSwitch (int targetIndex)
+{
+    if (! engine.isLiveMode() || ! engine.isPlaying() || ! project.settings.liveSwitchConfirm)
+        return true;
+    const auto& songs = currentSetlist().songs;
+    if (! juce::isPositiveAndBelow (targetIndex, (int) songs.size())) return false;
+
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (pendingSwitchIndex == targetIndex && now - pendingSwitchMs < 2000.0)
+    {
+        pendingSwitchIndex = -1;
+        liveHintUntilMs = 0.0;
+        return true;
+    }
+    pendingSwitchIndex = targetIndex;
+    pendingSwitchMs = now;
+    liveHintText = "RIPETI ENTRO 2 S PER PASSARE A: " + songs[(size_t) targetIndex].title.toUpperCase();
+    liveHintUntilMs = now + 2000.0;
+    return false;
 }
 
 void MainComponent::refreshOverviewMarkers (const Song& song)
@@ -856,14 +940,21 @@ void MainComponent::precacheNextSong()
             {
                 juce::String err;
                 if (engine.stageSong (next, err, nextIndex))
+                {
                     stagedSongIndex = nextIndex;   // precache pronta per il gapless
+                    juce::MessageManager::callAsync (
+                        [safe = juce::Component::SafePointer<MainComponent> (this)]
+                        { if (safe != nullptr) safe->refreshArmedNext(); });
+                }
                 return juce::ThreadPoolJob::jobHasFinished;
             }));
 }
 
 void MainComponent::handleSongEnded()
 {
-    if (engine.isLiveMode())
+    // Default: il brano successivo viene solo caricato e ARMATO, la partenza
+    // e' sempre manuale. L'avvio automatico resta un'opzione (OFF) del live.
+    if (project.settings.armNextAtEnd || (engine.isLiveMode() && engine.getAutoStartNext()))
     {
         auto& songs = currentSetlist().songs;
         int nextIndex = currentSongIndex + 1;
@@ -873,7 +964,7 @@ void MainComponent::handleSongEnded()
             armed = false;
             auto& next = songs[(size_t) nextIndex];
             engine.applySongMixer (next);
-            bool gapless = engine.getAutoStartNext();
+            bool gapless = engine.isLiveMode() && engine.getAutoStartNext();
             bool committed = false;
             if (engine.isSongPreloaded (next))
                 committed = engine.commitPreloadedSong (next, gapless);
@@ -892,26 +983,7 @@ void MainComponent::handleSongEnded()
             }
             armed = ! gapless;
 
-            applyTrackNamesFromSong (next);
-            amperoStrip.setMidiChannel (project.settings.midiChannel);
-            amperoStrip.loadSong (next, true);
-            // Sync visivo dei fader sul mixer del NUOVO brano: senza questo le
-            // strip restavano ai valori del brano precedente e, appena
-            // toccavi un fader, il valore vecchio veniva salvato nel brano
-            // nuovo (effetto "memoria del fader in tutte le tracce").
-            for (int i = 0; i < (int) strips.size() && i < engine.getNumActiveTracks(); ++i)
-            {
-                strips[(size_t) i]->setGainValue (next.gains[(size_t) i], juce::dontSendNotification);
-                strips[(size_t) i]->setMuteState (next.mutes[(size_t) i], juce::dontSendNotification);
-                strips[(size_t) i]->setSoloState (next.solos[(size_t) i], juce::dontSendNotification);
-            }
-            for (int i = 0; i < engine.getNumActiveTracks(); ++i)
-                strips[(size_t) i]->setTrackFile (next.filePaths[(size_t) i]);
-            buildMixdownOverview (next);
-
-            songTitle.setText (next.title.toUpperCase(), juce::dontSendNotification);
-            songInfo.setText (next.artist + "   -   " + juce::String (next.bpm, 1) + " BPM",
-                              juce::dontSendNotification);
+            showSongInUI (next);
             rebuildSongSlots();
             precacheNextSong();
         }
@@ -984,7 +1056,7 @@ void MainComponent::triggerCommand (TransportCommand c)
             auto& songs = currentSetlist().songs;
             if (engine.isLiveMode())
             {
-                if (juce::isPositiveAndBelow (target, (int) songs.size()))
+                if (juce::isPositiveAndBelow (target, (int) songs.size()) && confirmLiveSwitch (target))
                 {
                     engine.stop();
                     loadSongAtIndex (target, false);
@@ -1011,6 +1083,7 @@ void MainComponent::setLiveMode (bool live)
     loopToggle.setVisible (loopVisible);
     if (live) { engine.setLoopEnabled (false); loopToggle.setToggleState (false, juce::dontSendNotification); }
     updateOverviewOverlays();
+    refreshArmedNext();
 }
 
 void MainComponent::updateTransportButtons()
@@ -1076,8 +1149,12 @@ void MainComponent::timerCallback()
     if (engine.consumeDeviceLostFlag())
         engineDeviceLost (engine.getDeviceSummary());
 
-    // Fine brano
+    // Cambio gapless eseguito dal motore + fine brano
+    int advancedIndex = -1;
+    if (engine.consumeAutoAdvance (advancedIndex)) onAutoAdvanced (advancedIndex);
     if (engine.consumeSongEndedFlag()) handleSongEnded();
+    engine.releaseRetiredBuffers();
+    updateTransportButtons();
 
     // Live: se non c'è brano caricato e c'è una scaletta, arma il primo
     if (engine.isLiveMode() && ! engine.hasSong() && ! currentSetlist().songs.empty()
@@ -1096,9 +1173,12 @@ void MainComponent::timerCallback()
     overview.setPlayheadFraction (progressValue);
 
     // Stato armato
-    armedLabel.setText (armed && ! engine.isPlaying() ? "ARMATO - SPAZIO PER PARTIRE"
-                                                       : (engine.isPlaying() ? "IN RIPRODUZIONE" : ""),
-                        juce::dontSendNotification);
+    if (juce::Time::getMillisecondCounterHiRes() < liveHintUntilMs)
+        armedLabel.setText (liveHintText, juce::dontSendNotification);
+    else
+        armedLabel.setText (armed && ! engine.isPlaying() ? "ARMATO - SPAZIO PER PARTIRE"
+                                                           : (engine.isPlaying() ? "IN RIPRODUZIONE" : ""),
+                            juce::dontSendNotification);
 
     // Meter strip + master
     for (int i = 0; i < (int) strips.size(); ++i)
@@ -1130,6 +1210,7 @@ void MainComponent::applySettingsToEngine (const ProjectSettings& s)
     engine.setNumActiveTracks (MAX_TRACKS);
     engine.setStereoLinked (s.stereoLinked);
     engine.setAutoStartNext (s.autoStartNext);
+    engine.setFadeEnabled (s.fadeOnStop);
     engine.setMidiMappings (s.midiMappings);
     engine.setMidiOutputDevice (s.midiOutputId);
     amperoStrip.setMidiChannel (s.midiChannel);
@@ -1159,6 +1240,10 @@ void MainComponent::applySettingsToEngine (const ProjectSettings& s)
 
 void MainComponent::collectSettingsFromEngine()
 {
+    // Le mappature MIDI imparate (MIDI learn) vivono nel motore: riportale
+    // nel progetto, altrimenti non venivano mai salvate.
+    project.settings.midiMappings = engine.getMidiMappings();
+
     // Ricostruisci i canali della console
     strips.clear();
     auto outNames = engine.getOutputChannelNames();
@@ -1232,7 +1317,11 @@ void MainComponent::collectSettingsFromEngine()
         addAndMakeVisible (*strip);
         strips.push_back (std::move (strip));
     }
+    // Strip appena ricreate: riporta waveform e fader sul brano caricato.
+    if (juce::isPositiveAndBelow (currentSongIndex, (int) currentSetlist().songs.size()))
+        syncStripsToSong (currentSetlist().songs[(size_t) currentSongIndex]);
     resized();
+    refreshArmedNext();
 }
 
 //==========================================================================

@@ -36,8 +36,11 @@ private:
     std::vector<std::vector<std::pair<int, int>>> outputOptions;   // per traccia: (start,count)
     std::vector<std::pair<int, int>> outputSelections;
     juce::ToggleButton stereoLink { "Collega Backing L/R (stesso volume)" },
-                       autoStart { "Live: avvia automaticamente il brano successivo a fine brano" },
-                       preferAsio { "Preferisci ASIO: usa il driver dedicato della scheda (consigliato)" };
+                       armNextAtEnd { "A fine brano carica e arma il successivo (parte solo con PLAY)" },
+                       autoStart { "Live: avvia da solo il brano successivo, gapless (sconsigliato)" },
+                       preferAsio { "Preferisci ASIO: usa il driver dedicato della scheda (consigliato)" },
+                       liveSwitchConfirm { "Live: in riproduzione serve un doppio clic per cambiare brano" },
+                       fadeOnStop { "Dissolvenza breve su stop, pausa, panic e cambio brano" };
     juce::TextButton applyButton { "Applica" }, closeButton { "Chiudi" };
     bool updating = false;
 
